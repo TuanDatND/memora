@@ -34,14 +34,13 @@ public class GeminiLlmProvider implements LlmProvider {
             throw new IllegalStateException("GEMINI_API_KEY is not configured");
         }
 
-        String modelPath = "models/" + properties.chatModel();
         GenerateRequest request = new GenerateRequest(
                 new Content(null, List.of(new Part(systemPrompt))),
                 List.of(new Content("user", List.of(new Part(userPrompt))))
         );
 
         GenerateResponse response = geminiRestClient.post()
-                .uri("/v1beta/{model}:generateContent?key={apiKey}", modelPath, properties.apiKey())
+                .uri("/v1beta/models/{model}:generateContent?key={apiKey}", properties.chatModel(), properties.apiKey())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(request)
                 .retrieve()
