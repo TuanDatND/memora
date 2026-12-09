@@ -19,7 +19,7 @@ public class SearchService {
     private final VectorSearchRepository vectorSearchRepository;
 
     @Transactional(readOnly = true)
-    public SearchDtos.InternalSearchResponse search(UUID workspaceId, SearchDtos.InternalSearchRequest request) {
+    public InternalSearchResponse search(UUID workspaceId, InternalSearchRequest request) {
         if (request.queryEmbedding().size() != EXPECTED_DIMENSIONS) {
             throw new InvalidRequestException(
                     "Expected queryEmbedding of " + EXPECTED_DIMENSIONS
@@ -32,8 +32,8 @@ public class SearchService {
                 : Math.min(Math.max(request.topK(), 1), MAX_TOP_K);
 
         String vectorLiteral = toPgVectorLiteral(request.queryEmbedding());
-        List<SearchDtos.ChunkMatch> matches = vectorSearchRepository.searchByVector(workspaceId, vectorLiteral, topK);
-        return new SearchDtos.InternalSearchResponse(matches);
+        List<ChunkMatch> matches = vectorSearchRepository.searchByVector(workspaceId, vectorLiteral, topK);
+        return new InternalSearchResponse(matches);
     }
 
     private String toPgVectorLiteral(List<Double> vector) {

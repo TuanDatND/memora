@@ -16,21 +16,21 @@ public class WorkspaceService {
     private final WorkspaceRepository workspaceRepository;
 
     @Transactional
-    public WorkspaceDtos.WorkspaceResponse create(UUID ownerId, WorkspaceDtos.CreateWorkspaceRequest request) {
+    public WorkspaceResponse create(UUID ownerId, CreateWorkspaceRequest request) {
         Workspace workspace = new Workspace(
                 UUID.randomUUID(),
                 ownerId,
                 request.name().trim(),
                 Instant.now()
         );
-        return WorkspaceDtos.WorkspaceResponse.from(workspaceRepository.save(workspace));
+        return WorkspaceResponse.from(workspaceRepository.save(workspace));
     }
 
     @Transactional(readOnly = true)
-    public List<WorkspaceDtos.WorkspaceResponse> listByOwner(UUID ownerId) {
+    public List<WorkspaceResponse> listByOwner(UUID ownerId) {
         return workspaceRepository.findAllByOwnerIdOrderByCreatedAtDesc(ownerId)
                 .stream()
-                .map(WorkspaceDtos.WorkspaceResponse::from)
+                .map(WorkspaceResponse::from)
                 .toList();
     }
 

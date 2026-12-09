@@ -28,13 +28,13 @@ public class VectorSearchRepository {
 
     private final JdbcTemplate jdbcTemplate;
 
-    public List<SearchDtos.ChunkMatch> searchByVector(UUID workspaceId, String vectorLiteral, int topK) {
+    public List<ChunkMatch> searchByVector(UUID workspaceId, String vectorLiteral, int topK) {
         return jdbcTemplate.query(
                 VECTOR_SEARCH_SQL,
                 (rs, rowNum) -> {
                     int pageRaw = rs.getInt("page_number");
                     Integer pageNumber = rs.wasNull() ? null : pageRaw;
-                    return new SearchDtos.ChunkMatch(
+                    return new ChunkMatch(
                             rs.getObject("chunk_id", UUID.class),
                             rs.getObject("document_id", UUID.class),
                             rs.getString("file_name"),

@@ -1,6 +1,6 @@
 package com.tuandatswe.memora.processor.storage;
 
-import com.tuandatswe.memora.processor.config.ProcessorProperties;
+import com.tuandatswe.memora.processor.config.MinioProperties;
 import io.minio.GetObjectArgs;
 import io.minio.MinioClient;
 import lombok.RequiredArgsConstructor;
@@ -13,7 +13,7 @@ import java.io.InputStream;
 public class MinioDownloadService {
 
     private final MinioClient minioClient;
-    private final ProcessorProperties.MinioProperties minioProperties;
+    private final MinioProperties minioProperties;
 
     public byte[] download(String storageKey) {
         try (InputStream in = minioClient.getObject(

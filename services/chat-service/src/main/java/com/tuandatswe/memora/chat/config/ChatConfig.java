@@ -10,16 +10,16 @@ import java.time.Duration;
 
 @Configuration
 @EnableConfigurationProperties({
-        ChatProperties.KnowledgeApiProperties.class,
-        ChatProperties.RagProperties.class,
-        ChatProperties.GeminiProperties.class
+        KnowledgeApiProperties.class,
+        RagProperties.class,
+        GeminiProperties.class
 })
 public class ChatConfig {
 
     @Bean
     public RestClient knowledgeRestClient(
             RestClient.Builder builder,
-            ChatProperties.KnowledgeApiProperties properties
+            KnowledgeApiProperties properties
     ) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(3));
@@ -34,7 +34,7 @@ public class ChatConfig {
     @Bean
     public RestClient geminiRestClient(
             RestClient.Builder builder,
-            ChatProperties.GeminiProperties properties
+            GeminiProperties properties
     ) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(5));

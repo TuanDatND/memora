@@ -1,6 +1,6 @@
 package com.tuandatswe.memora.chat.ai;
 
-import com.tuandatswe.memora.chat.config.ChatProperties;
+import com.tuandatswe.memora.chat.config.GeminiProperties;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -13,11 +13,11 @@ import java.util.stream.Collectors;
 public class GeminiLlmProvider implements LlmProvider {
 
     private final RestClient geminiRestClient;
-    private final ChatProperties.GeminiProperties properties;
+    private final GeminiProperties properties;
 
     public GeminiLlmProvider(
             @Qualifier("geminiRestClient") RestClient geminiRestClient,
-            ChatProperties.GeminiProperties properties
+            GeminiProperties properties
     ) {
         this.geminiRestClient = geminiRestClient;
         this.properties = properties;

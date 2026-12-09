@@ -1,6 +1,6 @@
 package com.tuandatswe.memora.chat.ai;
 
-import com.tuandatswe.memora.chat.retrieval.KnowledgeSearchClient;
+import com.tuandatswe.memora.chat.retrieval.RetrievedChunk;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -14,11 +14,11 @@ class RagPromptBuilderTest {
 
     @Test
     void shouldFormatNumberedCitationsWithAndWithoutPageNumbers() {
-        List<KnowledgeSearchClient.RetrievedChunk> chunks = List.of(
-                new KnowledgeSearchClient.RetrievedChunk(
+        List<RetrievedChunk> chunks = List.of(
+                new RetrievedChunk(
                         UUID.randomUUID(), UUID.randomUUID(), "guide.pdf", 4, "Kafka uses partitions.", 0.92
                 ),
-                new KnowledgeSearchClient.RetrievedChunk(
+                new RetrievedChunk(
                         UUID.randomUUID(), UUID.randomUUID(), "notes.md", null, "Redis caches answers.", 0.85
                 )
         );

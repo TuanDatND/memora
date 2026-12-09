@@ -1,6 +1,6 @@
 package com.tuandatswe.memora.processor.chunking;
 
-import com.tuandatswe.memora.processor.config.ProcessorProperties;
+import com.tuandatswe.memora.processor.config.ChunkingProperties;
 import com.tuandatswe.memora.processor.parsing.PageContent;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -12,7 +12,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class TextChunker {
 
-    private final ProcessorProperties.ChunkingProperties properties;
+    private final ChunkingProperties properties;
 
     public List<TextChunk> chunk(List<PageContent> pages) {
         int chunkSize = properties.chunkSizeChars();

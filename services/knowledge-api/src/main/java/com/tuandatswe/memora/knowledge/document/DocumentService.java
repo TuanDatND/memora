@@ -28,10 +28,10 @@ public class DocumentService {
     private final UploadProperties uploadProperties;
 
     @Transactional
-    public DocumentDtos.CreateUploadUrlResponse requestUploadUrl(
+    public CreateUploadUrlResponse requestUploadUrl(
             UUID workspaceId,
             UUID ownerId,
-            DocumentDtos.CreateUploadUrlRequest request
+            CreateUploadUrlRequest request
     ) {
         workspaceService.getOwnedOrThrow(workspaceId, ownerId);
         validateFile(request);
@@ -52,7 +52,7 @@ public class DocumentService {
         documentRepository.save(document);
 
         String uploadUrl = minioStorageService.generatePresignedPutUrl(storageKey);
-        return new DocumentDtos.CreateUploadUrlResponse(
+        return new CreateUploadUrlResponse(
                 documentId,
                 storageKey,
                 uploadUrl,
@@ -61,7 +61,7 @@ public class DocumentService {
     }
 
     @Transactional
-    public DocumentDtos.DocumentResponse confirmUpload(UUID workspaceId, UUID documentId, UUID ownerId) {
+    public DocumentResponse confirmUpload(UUID workspaceId, UUID documentId, UUID ownerId) {
         workspaceService.getOwnedOrThrow(workspaceId, ownerId);
 
         Document document = documentRepository.findByIdAndWorkspaceId(documentId, workspaceId)
@@ -76,19 +76,19 @@ public class DocumentService {
         Document saved = documentRepository.saveAndFlush(document);
 
         eventPublisher.publishDocumentUploaded(saved);
-        return DocumentDtos.DocumentResponse.from(saved);
+        return DocumentResponse.from(saved);
     }
 
     @Transactional(readOnly = true)
-    public List<DocumentDtos.DocumentResponse> listDocuments(UUID workspaceId, UUID ownerId) {
+    public List<DocumentResponse> listDocuments(UUID workspaceId, UUID ownerId) {
         workspaceService.getOwnedOrThrow(workspaceId, ownerId);
         return documentRepository.findAllByWorkspaceIdOrderByCreatedAtDesc(workspaceId)
                 .stream()
-                .map(DocumentDtos.DocumentResponse::from)
+                .map(DocumentResponse::from)
                 .toList();
     }
 
-    private void validateFile(DocumentDtos.CreateUploadUrlRequest request) {
+    private void validateFile(CreateUploadUrlRequest request) {
         if (request.sizeBytes() > uploadProperties.maxFileSizeBytes()) {
             throw new InvalidRequestException("File exceeds maximum allowed size of "
                     + uploadProperties.maxFileSizeBytes() + " bytes");

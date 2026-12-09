@@ -18,9 +18,9 @@ public class InternalSearchController {
     private final SearchService searchService;
 
     @PostMapping
-    public SearchDtos.InternalSearchResponse search(
+    public InternalSearchResponse search(
             @PathVariable UUID workspaceId,
-            @Valid @RequestBody SearchDtos.InternalSearchRequest request
+            @Valid @RequestBody InternalSearchRequest request
     ) {
         return searchService.search(workspaceId, request);
     }

@@ -1,6 +1,6 @@
 package com.tuandatswe.memora.processor.chunking;
 
-import com.tuandatswe.memora.processor.config.ProcessorProperties;
+import com.tuandatswe.memora.processor.config.ChunkingProperties;
 import com.tuandatswe.memora.processor.parsing.PageContent;
 import org.junit.jupiter.api.Test;
 
@@ -12,7 +12,7 @@ class TextChunkerTest {
 
     @Test
     void shouldSplitLongTextWithOverlapAndPreservePageNumbers() {
-        TextChunker chunker = new TextChunker(new ProcessorProperties.ChunkingProperties(60, 15));
+        TextChunker chunker = new TextChunker(new ChunkingProperties(60, 15));
         String page1Text = "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron.";
         String page2Text = "Second page short text.";
 
@@ -39,7 +39,7 @@ class TextChunkerTest {
 
     @Test
     void shouldNormalizeWhitespaceAndSkipBlankPages() {
-        TextChunker chunker = new TextChunker(new ProcessorProperties.ChunkingProperties(200, 30));
+        TextChunker chunker = new TextChunker(new ChunkingProperties(200, 30));
 
         List<TextChunk> chunks = chunker.chunk(List.of(
                 new PageContent(1, "   \r\n\t  "),

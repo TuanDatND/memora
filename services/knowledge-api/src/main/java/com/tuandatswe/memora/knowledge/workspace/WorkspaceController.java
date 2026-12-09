@@ -25,16 +25,16 @@ public class WorkspaceController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public WorkspaceDtos.WorkspaceResponse create(
+    public WorkspaceResponse create(
             @RequestHeader(value = "X-Owner-Id", required = false) UUID ownerId,
-            @Valid @RequestBody WorkspaceDtos.CreateWorkspaceRequest request
+            @Valid @RequestBody CreateWorkspaceRequest request
     ) {
         UUID resolvedOwner = ownerId != null ? ownerId : DEFAULT_DEV_OWNER_ID;
         return workspaceService.create(resolvedOwner, request);
     }
 
     @GetMapping
-    public List<WorkspaceDtos.WorkspaceResponse> list(
+    public List<WorkspaceResponse> list(
             @RequestHeader(value = "X-Owner-Id", required = false) UUID ownerId
     ) {
         UUID resolvedOwner = ownerId != null ? ownerId : DEFAULT_DEV_OWNER_ID;

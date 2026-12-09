@@ -8,14 +8,14 @@ import org.springframework.web.client.RestClient;
 
 @Configuration
 @EnableConfigurationProperties({
-        ProcessorProperties.MinioProperties.class,
-        ProcessorProperties.ChunkingProperties.class,
-        ProcessorProperties.GeminiProperties.class
+        MinioProperties.class,
+        ChunkingProperties.class,
+        GeminiProperties.class
 })
 public class ProcessorConfig {
 
     @Bean
-    public MinioClient minioClient(ProcessorProperties.MinioProperties properties) {
+    public MinioClient minioClient(MinioProperties properties) {
         return MinioClient.builder()
                 .endpoint(properties.endpoint())
                 .credentials(properties.accessKey(), properties.secretKey())
@@ -25,7 +25,7 @@ public class ProcessorConfig {
     @Bean
     public RestClient geminiRestClient(
             RestClient.Builder builder,
-            ProcessorProperties.GeminiProperties properties
+            GeminiProperties properties
     ) {
         return builder
                 .baseUrl(properties.baseUrl())

@@ -4,9 +4,11 @@ import com.tuandatswe.memora.knowledge.common.InvalidRequestException;
 import com.tuandatswe.memora.knowledge.common.ResourceNotFoundException;
 import com.tuandatswe.memora.knowledge.document.Document;
 import com.tuandatswe.memora.knowledge.document.DocumentRepository;
-import com.tuandatswe.memora.knowledge.search.SearchDtos;
+import com.tuandatswe.memora.knowledge.search.InternalSearchRequest;
+import com.tuandatswe.memora.knowledge.search.InternalSearchResponse;
 import com.tuandatswe.memora.knowledge.search.SearchService;
-import com.tuandatswe.memora.knowledge.workspace.WorkspaceDtos;
+import com.tuandatswe.memora.knowledge.workspace.CreateWorkspaceRequest;
+import com.tuandatswe.memora.knowledge.workspace.WorkspaceResponse;
 import com.tuandatswe.memora.knowledge.workspace.WorkspaceService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,15 +57,15 @@ class KnowledgeVectorSearchIntegrationTest {
         UUID ownerA = UUID.randomUUID();
         UUID ownerB = UUID.randomUUID();
 
-        WorkspaceDtos.WorkspaceResponse wsA = workspaceService.create(
-                ownerA, new WorkspaceDtos.CreateWorkspaceRequest("Owner A Docs")
+        WorkspaceResponse wsA = workspaceService.create(
+                ownerA, new CreateWorkspaceRequest("Owner A Docs")
         );
 
         assertThat(workspaceService.listByOwner(ownerA))
-                .extracting(WorkspaceDtos.WorkspaceResponse::id)
+                .extracting(WorkspaceResponse::id)
                 .contains(wsA.id());
         assertThat(workspaceService.listByOwner(ownerB))
-                .extracting(WorkspaceDtos.WorkspaceResponse::id)
+                .extracting(WorkspaceResponse::id)
                 .doesNotContain(wsA.id());
         assertThatThrownBy(() -> workspaceService.getOwnedOrThrow(wsA.id(), ownerB))
                 .isInstanceOf(ResourceNotFoundException.class);
@@ -72,8 +74,8 @@ class KnowledgeVectorSearchIntegrationTest {
     @Test
     void shouldRankByCosineSimilarityAndFilterWorkspaceAndReadyStatus() {
         UUID owner = UUID.randomUUID();
-        UUID ws1 = workspaceService.create(owner, new WorkspaceDtos.CreateWorkspaceRequest("WS 1")).id();
-        UUID ws2 = workspaceService.create(owner, new WorkspaceDtos.CreateWorkspaceRequest("WS 2")).id();
+        UUID ws1 = workspaceService.create(owner, new CreateWorkspaceRequest("WS 1")).id();
+        UUID ws2 = workspaceService.create(owner, new CreateWorkspaceRequest("WS 2")).id();
 
         Instant now = Instant.now();
 
@@ -114,8 +116,8 @@ class KnowledgeVectorSearchIntegrationTest {
 
         // Query ws1 with unit vector along axis 0
         List<Double> queryVector = basisVector(0);
-        SearchDtos.InternalSearchResponse response = searchService.search(
-                ws1, new SearchDtos.InternalSearchRequest("Kafka partitions", queryVector, 5)
+        InternalSearchResponse response = searchService.search(
+                ws1, new InternalSearchRequest("Kafka partitions", queryVector, 5)
         );
 
         assertThat(response.chunks()).hasSize(2);
@@ -134,7 +136,7 @@ class KnowledgeVectorSearchIntegrationTest {
         List<Double> wrongDimVector = List.of(0.1, 0.2, 0.3);
 
         assertThatThrownBy(() -> searchService.search(
-                wsId, new SearchDtos.InternalSearchRequest("test", wrongDimVector, 5)
+                wsId, new InternalSearchRequest("test", wrongDimVector, 5)
         ))
                 .isInstanceOf(InvalidRequestException.class)
                 .hasMessageContaining("768");

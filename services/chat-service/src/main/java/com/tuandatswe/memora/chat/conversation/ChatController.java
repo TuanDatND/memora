@@ -24,17 +24,17 @@ public class ChatController {
 
     @PostMapping("/api/v1/workspaces/{workspaceId}/conversations")
     @ResponseStatus(HttpStatus.CREATED)
-    public ChatDtos.ConversationResponse createConversation(
+    public ConversationResponse createConversation(
             @PathVariable UUID workspaceId,
             @RequestHeader(value = "X-Owner-Id", required = false) UUID ownerId,
-            @Valid @RequestBody ChatDtos.CreateConversationRequest request
+            @Valid @RequestBody CreateConversationRequest request
     ) {
         UUID resolvedOwner = ownerId != null ? ownerId : DEFAULT_DEV_OWNER_ID;
         return chatService.createConversation(workspaceId, resolvedOwner, request);
     }
 
     @GetMapping("/api/v1/workspaces/{workspaceId}/conversations")
-    public List<ChatDtos.ConversationResponse> listConversations(
+    public List<ConversationResponse> listConversations(
             @PathVariable UUID workspaceId,
             @RequestHeader(value = "X-Owner-Id", required = false) UUID ownerId
     ) {
@@ -43,18 +43,18 @@ public class ChatController {
     }
 
     @PostMapping("/api/v1/conversations/{conversationId}/messages")
-    public ChatDtos.AskQuestionResponse askQuestion(
+    public AskQuestionResponse askQuestion(
             @PathVariable UUID conversationId,
             @RequestHeader(value = "X-Owner-Id", required = false) UUID ownerId,
             @RequestHeader(value = "X-Idempotency-Key", required = false) String idempotencyKey,
-            @Valid @RequestBody ChatDtos.AskQuestionRequest request
+            @Valid @RequestBody AskQuestionRequest request
     ) {
         UUID resolvedOwner = ownerId != null ? ownerId : DEFAULT_DEV_OWNER_ID;
         return chatService.askQuestion(conversationId, resolvedOwner, idempotencyKey, request);
     }
 
     @GetMapping("/api/v1/conversations/{conversationId}/messages")
-    public List<ChatDtos.MessageResponse> listMessages(
+    public List<MessageResponse> listMessages(
             @PathVariable UUID conversationId,
             @RequestHeader(value = "X-Owner-Id", required = false) UUID ownerId
     ) {

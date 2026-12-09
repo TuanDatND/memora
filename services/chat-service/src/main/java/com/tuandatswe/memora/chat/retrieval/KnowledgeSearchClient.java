@@ -44,14 +44,4 @@ public class KnowledgeSearchClient {
             List<RetrievedChunk> chunks
     ) {
     }
-
-    public record RetrievedChunk(
-            UUID chunkId,
-            UUID documentId,
-            String fileName,
-            Integer pageNumber,
-            String content,
-            double score
-    ) {
-    }
 }

@@ -25,10 +25,10 @@ public class DocumentController {
 
     @PostMapping("/upload-url")
     @ResponseStatus(HttpStatus.CREATED)
-    public DocumentDtos.CreateUploadUrlResponse requestUploadUrl(
+    public CreateUploadUrlResponse requestUploadUrl(
             @PathVariable UUID workspaceId,
             @RequestHeader(value = "X-Owner-Id", required = false) UUID ownerId,
-            @Valid @RequestBody DocumentDtos.CreateUploadUrlRequest request
+            @Valid @RequestBody CreateUploadUrlRequest request
     ) {
         UUID resolvedOwner = ownerId != null ? ownerId : WorkspaceController.DEFAULT_DEV_OWNER_ID;
         return documentService.requestUploadUrl(workspaceId, resolvedOwner, request);
@@ -36,7 +36,7 @@ public class DocumentController {
 
     @PostMapping("/{documentId}/confirm")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    public DocumentDtos.DocumentResponse confirmUpload(
+    public DocumentResponse confirmUpload(
             @PathVariable UUID workspaceId,
             @PathVariable UUID documentId,
             @RequestHeader(value = "X-Owner-Id", required = false) UUID ownerId
@@ -46,7 +46,7 @@ public class DocumentController {
     }
 
     @GetMapping
-    public List<DocumentDtos.DocumentResponse> listDocuments(
+    public List<DocumentResponse> listDocuments(
             @PathVariable UUID workspaceId,
             @RequestHeader(value = "X-Owner-Id", required = false) UUID ownerId
     ) {

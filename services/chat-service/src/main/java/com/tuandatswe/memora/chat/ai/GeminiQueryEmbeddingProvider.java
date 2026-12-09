@@ -1,6 +1,6 @@
 package com.tuandatswe.memora.chat.ai;
 
-import com.tuandatswe.memora.chat.config.ChatProperties;
+import com.tuandatswe.memora.chat.config.GeminiProperties;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -12,11 +12,11 @@ import java.util.List;
 public class GeminiQueryEmbeddingProvider implements QueryEmbeddingProvider {
 
     private final RestClient geminiRestClient;
-    private final ChatProperties.GeminiProperties properties;
+    private final GeminiProperties properties;
 
     public GeminiQueryEmbeddingProvider(
             @Qualifier("geminiRestClient") RestClient geminiRestClient,
-            ChatProperties.GeminiProperties properties
+            GeminiProperties properties
     ) {
         this.geminiRestClient = geminiRestClient;
         this.properties = properties;

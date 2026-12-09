@@ -1,6 +1,6 @@
 package com.tuandatswe.memora.processor.embedding;
 
-import com.tuandatswe.memora.processor.config.ProcessorProperties;
+import com.tuandatswe.memora.processor.config.GeminiProperties;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -14,7 +14,7 @@ import java.util.List;
 public class GeminiEmbeddingProvider implements EmbeddingProvider {
 
     private final RestClient geminiRestClient;
-    private final ProcessorProperties.GeminiProperties properties;
+    private final GeminiProperties properties;
 
     @Override
     public String modelName() {

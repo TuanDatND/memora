@@ -4,8 +4,9 @@ import com.tuandatswe.memora.chat.ai.LlmProvider;
 import com.tuandatswe.memora.chat.ai.QueryEmbeddingProvider;
 import com.tuandatswe.memora.chat.ai.RagPromptBuilder;
 import com.tuandatswe.memora.chat.common.ResourceNotFoundException;
-import com.tuandatswe.memora.chat.config.ChatProperties;
+import com.tuandatswe.memora.chat.config.RagProperties;
 import com.tuandatswe.memora.chat.retrieval.KnowledgeSearchClient;
+import com.tuandatswe.memora.chat.retrieval.RetrievedChunk;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,14 +31,14 @@ public class ChatService {
     private final KnowledgeSearchClient knowledgeSearchClient;
     private final RagPromptBuilder ragPromptBuilder;
     private final LlmProvider llmProvider;
-    private final ChatProperties.RagProperties ragProperties;
+    private final RagProperties ragProperties;
     private final ObjectMapper objectMapper;
 
     @Transactional
-    public ChatDtos.ConversationResponse createConversation(
+    public ConversationResponse createConversation(
             UUID workspaceId,
             UUID ownerId,
-            ChatDtos.CreateConversationRequest request
+            CreateConversationRequest request
     ) {
         Conversation conversation = new Conversation(
                 UUID.randomUUID(),
@@ -46,23 +47,23 @@ public class ChatService {
                 request.title().trim(),
                 Instant.now()
         );
-        return ChatDtos.ConversationResponse.from(conversationRepository.save(conversation));
+        return ConversationResponse.from(conversationRepository.save(conversation));
     }
 
     @Transactional(readOnly = true)
-    public List<ChatDtos.ConversationResponse> listConversations(UUID workspaceId, UUID ownerId) {
+    public List<ConversationResponse> listConversations(UUID workspaceId, UUID ownerId) {
         return conversationRepository.findAllByWorkspaceIdAndOwnerIdOrderByUpdatedAtDesc(workspaceId, ownerId)
                 .stream()
-                .map(ChatDtos.ConversationResponse::from)
+                .map(ConversationResponse::from)
                 .toList();
     }
 
     @Transactional(readOnly = true)
-    public List<ChatDtos.MessageResponse> listMessages(UUID conversationId, UUID ownerId) {
+    public List<MessageResponse> listMessages(UUID conversationId, UUID ownerId) {
         getOwnedConversationOrThrow(conversationId, ownerId);
         return messageRepository.findAllByConversationIdOrderByCreatedAtAsc(conversationId)
                 .stream()
-                .map(msg -> new ChatDtos.MessageResponse(
+                .map(msg -> new MessageResponse(
                         msg.getId(),
                         msg.getRole(),
                         msg.getContent(),
@@ -74,11 +75,11 @@ public class ChatService {
                 .toList();
     }
 
-    public ChatDtos.AskQuestionResponse askQuestion(
+    public AskQuestionResponse askQuestion(
             UUID conversationId,
             UUID ownerId,
             String idempotencyKey,
-            ChatDtos.AskQuestionRequest request
+            AskQuestionRequest request
     ) {
         long startNanos = System.nanoTime();
         Conversation conversation = getOwnedConversationOrThrow(conversationId, ownerId);
@@ -92,7 +93,7 @@ public class ChatService {
             );
             if (existing.isPresent()) {
                 Message saved = existing.get();
-                return new ChatDtos.AskQuestionResponse(
+                return new AskQuestionResponse(
                         saved.getId(),
                         saved.getContent(),
                         parseCitations(saved.getCitationsJson()),
@@ -107,7 +108,7 @@ public class ChatService {
         messageRepository.save(Message.userMessage(conversationId, question, Instant.now()));
 
         List<Double> queryVector = embeddingProvider.embedQuery(question);
-        List<KnowledgeSearchClient.RetrievedChunk> chunks = knowledgeSearchClient.search(
+        List<RetrievedChunk> chunks = knowledgeSearchClient.search(
                 conversation.getWorkspaceId(),
                 question,
                 queryVector,
@@ -115,7 +116,7 @@ public class ChatService {
         );
 
         String answer;
-        List<ChatDtos.Citation> citations;
+        List<Citation> citations;
         String modelUsed;
 
         if (chunks.isEmpty()) {
@@ -146,7 +147,7 @@ public class ChatService {
         conversation.touch(now);
         conversationRepository.save(conversation);
 
-        return new ChatDtos.AskQuestionResponse(
+        return new AskQuestionResponse(
                 assistantMessage.getId(),
                 answer,
                 citations,
@@ -161,11 +162,11 @@ public class ChatService {
                 .orElseThrow(() -> new ResourceNotFoundException("Conversation not found: " + conversationId));
     }
 
-    private List<ChatDtos.Citation> toCitations(List<KnowledgeSearchClient.RetrievedChunk> chunks) {
-        List<ChatDtos.Citation> citations = new ArrayList<>(chunks.size());
+    private List<Citation> toCitations(List<RetrievedChunk> chunks) {
+        List<Citation> citations = new ArrayList<>(chunks.size());
         for (int i = 0; i < chunks.size(); i++) {
-            KnowledgeSearchClient.RetrievedChunk chunk = chunks.get(i);
-            citations.add(new ChatDtos.Citation(
+            RetrievedChunk chunk = chunks.get(i);
+            citations.add(new Citation(
                     i + 1,
                     chunk.documentId(),
                     chunk.fileName(),
@@ -187,10 +188,10 @@ public class ChatService {
         return singleLine.substring(0, SNIPPET_MAX_LEN) + "...";
     }
 
-    private List<ChatDtos.Citation> parseCitations(String citationsJson) {
+    private List<Citation> parseCitations(String citationsJson) {
         if (citationsJson == null || citationsJson.isBlank()) {
             return List.of();
         }
-        return objectMapper.readValue(citationsJson, new TypeReference<List<ChatDtos.Citation>>() {});
+        return objectMapper.readValue(citationsJson, new TypeReference<List<Citation>>() {});
     }
 }

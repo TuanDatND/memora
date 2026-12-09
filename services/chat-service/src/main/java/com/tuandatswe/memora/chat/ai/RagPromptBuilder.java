@@ -1,6 +1,6 @@
 package com.tuandatswe.memora.chat.ai;
 
-import com.tuandatswe.memora.chat.retrieval.KnowledgeSearchClient;
+import com.tuandatswe.memora.chat.retrieval.RetrievedChunk;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -22,11 +22,11 @@ public class RagPromptBuilder {
         return SYSTEM_PROMPT;
     }
 
-    public String buildUserPrompt(String question, List<KnowledgeSearchClient.RetrievedChunk> chunks) {
+    public String buildUserPrompt(String question, List<RetrievedChunk> chunks) {
         StringBuilder sb = new StringBuilder();
         sb.append("### Context Snippets\n");
         for (int i = 0; i < chunks.size(); i++) {
-            KnowledgeSearchClient.RetrievedChunk chunk = chunks.get(i);
+            RetrievedChunk chunk = chunks.get(i);
             int index = i + 1;
             String pageInfo = chunk.pageNumber() != null ? ", page " + chunk.pageNumber() : "";
             sb.append('[').append(index).append("] (file: ")
