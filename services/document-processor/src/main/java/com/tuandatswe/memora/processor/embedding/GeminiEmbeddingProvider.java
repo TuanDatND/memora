@@ -52,7 +52,7 @@ public class GeminiEmbeddingProvider implements EmbeddingProvider {
                 .toList();
 
         BatchEmbedResponse response = geminiRestClient.post()
-                .uri("/v1beta/{model}:batchEmbedContents?key={apiKey}", modelPath, properties.apiKey())
+                .uri("/v1beta/models/{model}:batchEmbedContents?key={apiKey}", properties.embeddingModel(), properties.apiKey())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(new BatchEmbedRequest(requests))
                 .retrieve()

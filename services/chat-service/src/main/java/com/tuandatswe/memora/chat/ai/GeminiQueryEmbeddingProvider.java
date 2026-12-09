@@ -37,7 +37,7 @@ public class GeminiQueryEmbeddingProvider implements QueryEmbeddingProvider {
         );
 
         EmbedResponse response = geminiRestClient.post()
-                .uri("/v1beta/{model}:embedContent?key={apiKey}", modelPath, properties.apiKey())
+                .uri("/v1beta/models/{model}:embedContent?key={apiKey}", properties.embeddingModel(), properties.apiKey())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(request)
                 .retrieve()
