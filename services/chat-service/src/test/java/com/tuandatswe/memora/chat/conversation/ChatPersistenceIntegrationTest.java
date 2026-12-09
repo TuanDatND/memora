@@ -1,5 +1,10 @@
 package com.tuandatswe.memora.chat.conversation;
 
+import com.tuandatswe.memora.chat.conversation.entity.Conversation;
+import com.tuandatswe.memora.chat.conversation.entity.Message;
+import com.tuandatswe.memora.chat.conversation.entity.MessageRole;
+import com.tuandatswe.memora.chat.conversation.repository.ConversationRepository;
+import com.tuandatswe.memora.chat.conversation.repository.MessageRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;

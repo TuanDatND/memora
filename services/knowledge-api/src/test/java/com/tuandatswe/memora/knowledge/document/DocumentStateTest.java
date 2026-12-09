@@ -1,5 +1,7 @@
 package com.tuandatswe.memora.knowledge.document;
 
+import com.tuandatswe.memora.knowledge.document.entity.Document;
+import com.tuandatswe.memora.knowledge.document.entity.DocumentStatus;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
