@@ -1,0 +1,207 @@
+package com.tuandatswe.memora.chat.conversation.service;
+
+import com.tuandatswe.memora.chat.ai.LlmProvider;
+import com.tuandatswe.memora.chat.ai.QueryEmbeddingProvider;
+import com.tuandatswe.memora.chat.ai.RagPromptBuilder;
+import com.tuandatswe.memora.chat.common.ResourceNotFoundException;
+import com.tuandatswe.memora.chat.config.RagProperties;
+import com.tuandatswe.memora.chat.conversation.dto.AskQuestionRequest;
+import com.tuandatswe.memora.chat.conversation.dto.AskQuestionResponse;
+import com.tuandatswe.memora.chat.conversation.dto.Citation;
+import com.tuandatswe.memora.chat.conversation.dto.ConversationResponse;
+import com.tuandatswe.memora.chat.conversation.dto.CreateConversationRequest;
+import com.tuandatswe.memora.chat.conversation.dto.MessageResponse;
+import com.tuandatswe.memora.chat.conversation.entity.Conversation;
+import com.tuandatswe.memora.chat.conversation.entity.Message;
+import com.tuandatswe.memora.chat.conversation.repository.ConversationRepository;
+import com.tuandatswe.memora.chat.conversation.repository.MessageRepository;
+import com.tuandatswe.memora.chat.retrieval.KnowledgeSearchClient;
+import com.tuandatswe.memora.chat.retrieval.RetrievedChunk;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+public class ChatService {
+
+    private static final int SNIPPET_MAX_LEN = 220;
+
+    private final ConversationRepository conversationRepository;
+    private final MessageRepository messageRepository;
+    private final QueryEmbeddingProvider embeddingProvider;
+    private final KnowledgeSearchClient knowledgeSearchClient;
+    private final RagPromptBuilder ragPromptBuilder;
+    private final LlmProvider llmProvider;
+    private final RagProperties ragProperties;
+    private final ObjectMapper objectMapper;
+
+    @Transactional
+    public ConversationResponse createConversation(
+            UUID workspaceId,
+            UUID ownerId,
+            CreateConversationRequest request
+    ) {
+        Conversation conversation = new Conversation(
+                UUID.randomUUID(),
+                workspaceId,
+                ownerId,
+                request.title().trim(),
+                Instant.now()
+        );
+        return ConversationResponse.from(conversationRepository.save(conversation));
+    }
+
+    @Transactional(readOnly = true)
+    public List<ConversationResponse> listConversations(UUID workspaceId, UUID ownerId) {
+        return conversationRepository.findAllByWorkspaceIdAndOwnerIdOrderByUpdatedAtDesc(workspaceId, ownerId)
+                .stream()
+                .map(ConversationResponse::from)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<MessageResponse> listMessages(UUID conversationId, UUID ownerId) {
+        getOwnedConversationOrThrow(conversationId, ownerId);
+        return messageRepository.findAllByConversationIdOrderByCreatedAtAsc(conversationId)
+                .stream()
+                .map(msg -> new MessageResponse(
+                        msg.getId(),
+                        msg.getRole(),
+                        msg.getContent(),
+                        parseCitations(msg.getCitationsJson()),
+                        msg.getModelUsed(),
+                        msg.getLatencyMs(),
+                        msg.getCreatedAt()
+                ))
+                .toList();
+    }
+
+    public AskQuestionResponse askQuestion(
+            UUID conversationId,
+            UUID ownerId,
+            String idempotencyKey,
+            AskQuestionRequest request
+    ) {
+        long startNanos = System.nanoTime();
+        Conversation conversation = getOwnedConversationOrThrow(conversationId, ownerId);
+
+        String normalizedKey = (idempotencyKey != null && !idempotencyKey.isBlank())
+                ? idempotencyKey.trim()
+                : null;
+        if (normalizedKey != null) {
+            Optional<Message> existing = messageRepository.findByConversationIdAndIdempotencyKey(
+                    conversationId, normalizedKey
+            );
+            if (existing.isPresent()) {
+                Message saved = existing.get();
+                return new AskQuestionResponse(
+                        saved.getId(),
+                        saved.getContent(),
+                        parseCitations(saved.getCitationsJson()),
+                        saved.getModelUsed(),
+                        false,
+                        saved.getLatencyMs() != null ? saved.getLatencyMs() : 0
+                );
+            }
+        }
+
+        String question = request.question().trim();
+        messageRepository.save(Message.userMessage(conversationId, question, Instant.now()));
+
+        List<Double> queryVector = embeddingProvider.embedQuery(question);
+        List<RetrievedChunk> chunks = knowledgeSearchClient.search(
+                conversation.getWorkspaceId(),
+                question,
+                queryVector,
+                ragProperties.topK()
+        );
+
+        String answer;
+        List<Citation> citations;
+        String modelUsed;
+
+        if (chunks.isEmpty()) {
+            answer = "Không tìm thấy tài liệu nào phù hợp trong workspace này để trả lời câu hỏi của bạn.";
+            citations = List.of();
+            modelUsed = "none";
+        } else {
+            String userPrompt = ragPromptBuilder.buildUserPrompt(question, chunks);
+            answer = llmProvider.generateAnswer(ragPromptBuilder.systemPrompt(), userPrompt);
+            citations = toCitations(chunks);
+            modelUsed = llmProvider.modelName();
+        }
+
+        int latencyMs = (int) ((System.nanoTime() - startNanos) / 1_000_000L);
+        String citationsJson = objectMapper.writeValueAsString(citations);
+
+        Instant now = Instant.now();
+        Message assistantMessage = messageRepository.save(Message.assistantMessage(
+                conversationId,
+                answer,
+                citationsJson,
+                modelUsed,
+                latencyMs,
+                normalizedKey,
+                now
+        ));
+
+        conversation.touch(now);
+        conversationRepository.save(conversation);
+
+        return new AskQuestionResponse(
+                assistantMessage.getId(),
+                answer,
+                citations,
+                modelUsed,
+                false,
+                latencyMs
+        );
+    }
+
+    private Conversation getOwnedConversationOrThrow(UUID conversationId, UUID ownerId) {
+        return conversationRepository.findByIdAndOwnerId(conversationId, ownerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Conversation not found: " + conversationId));
+    }
+
+    private List<Citation> toCitations(List<RetrievedChunk> chunks) {
+        List<Citation> citations = new ArrayList<>(chunks.size());
+        for (int i = 0; i < chunks.size(); i++) {
+            RetrievedChunk chunk = chunks.get(i);
+            citations.add(new Citation(
+                    i + 1,
+                    chunk.documentId(),
+                    chunk.fileName(),
+                    chunk.pageNumber(),
+                    truncateSnippet(chunk.content())
+            ));
+        }
+        return citations;
+    }
+
+    private String truncateSnippet(String content) {
+        if (content == null) {
+            return "";
+        }
+        String singleLine = content.replaceAll("\\s+", " ").trim();
+        if (singleLine.length() <= SNIPPET_MAX_LEN) {
+            return singleLine;
+        }
+        return singleLine.substring(0, SNIPPET_MAX_LEN) + "...";
+    }
+
+    private List<Citation> parseCitations(String citationsJson) {
+        if (citationsJson == null || citationsJson.isBlank()) {
+            return List.of();
+        }
+        return objectMapper.readValue(citationsJson, new TypeReference<List<Citation>>() {});
+    }
+}
