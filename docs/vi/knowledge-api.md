@@ -3,7 +3,7 @@
 # Knowledge API (`services/knowledge-api`)
 
 > **Tóm tắt:** Microservice nghiệp vụ cốt lõi quản lý Workspace, luồng upload tài liệu qua MinIO Presigned URL, điều phối sự kiện Kafka và cung cấp Internal Vector Search trên `pgvector`.  
-> **Phạm vi:** `services/knowledge-api` (`com.tuandatswe.memora.knowledge`, cổng `8081`) · **Phase:** `Phase 1`
+> **Phạm vi:** `services/knowledge-api` (`com.tuandatswe.memora.knowledge`, cổng `8081`) · **Phase:** `Phase 1–2`
 
 ---
 
@@ -39,9 +39,14 @@ sequenceDiagram
     Client->>MinIO: PUT file thẳng lên uploadUrl
     Client->>KAPI: POST /api/v1/workspaces/{wsId}/documents/{docId}/confirm
     KAPI->>MinIO: statObject(storageKey)
-    KAPI->>KDB: Cập nhật Document (status = PENDING)
-    KAPI--)Kafka: Bắn document.uploaded (key = documentId)
+    KAPI->>KDB: TX: Cập nhật Document (PENDING) + Ghi outbox_events (PENDING)
     KAPI-->>Client: 202 Accepted
+
+    loop OutboxRelayWorker (mỗi 1s, FOR UPDATE SKIP LOCKED)
+        KAPI->>KDB: Khóa & lấy lô PENDING
+        KAPI--)Kafka: Bắn document.uploaded (key = documentId)
+        KAPI->>KDB: Đánh dấu outbox_events = PUBLISHED
+    end
 
     Kafka--)Worker: Consume document.uploaded
     Worker--)Kafka: Bắn document.processed (READY / FAILED)
@@ -63,27 +68,31 @@ sequenceDiagram
 | `GET` | `/api/v1/workspaces/{workspaceId}/documents` | `200` | `DocumentController` | Danh sách tài liệu và trạng thái trong workspace. |
 | `POST` | `/internal/v1/workspaces/{workspaceId}/search` | `200` | `InternalSearchController` | **Internal API:** Tìm kiếm độ tương đồng Cosine (`pgvector` `<=>`) trên các chunk thuộc tài liệu `READY`. |
 
-### 3.2. Cấu trúc Database (`V1__init_knowledge_schema.sql`)
+### 3.2. Cấu trúc Database (`V1__init_knowledge_schema.sql`, `V2__add_outbox_events.sql`)
 
 | Bảng | Cột & Ràng buộc chính | Indexes |
 |---|---|---|
 | `workspaces` | `id UUID PK`, `owner_id UUID`, `name VARCHAR(120)`, `created_at TIMESTAMPTZ` | `idx_workspaces_owner_id (owner_id)` |
 | `documents` | `id UUID PK`, `workspace_id FK`, `storage_key UNIQUE`, `size_bytes > 0`, `status CHECK (...)`, `chunk_count`, `embedding_model`, `error_message`, `version BIGINT` (`@Version`) | `idx_documents_workspace_status (workspace_id, status)` |
 | `document_chunks` | `id UUID PK`, `workspace_id UUID` (phi chuẩn hóa), `document_id FK`, `document_version`, `chunk_index`, `page_number`, `content`, `embedding vector(768)`, `content_tsv tsvector GENERATED STORED`, `UNIQUE (document_id, document_version, chunk_index)` | `idx_document_chunks_workspace_doc`, `idx_document_chunks_embedding_hnsw` (HNSW `vector_cosine_ops`), `idx_document_chunks_content_tsv_gin` (GIN) |
+| `outbox_events` | `id UUID PK`, `aggregate_type`, `aggregate_id`, `topic`, `partition_key`, `event_type`, `payload JSONB`, `status CHECK ('PENDING', 'PUBLISHED', 'FAILED')`, `retry_count`, `last_error`, `created_at`, `published_at` | `idx_outbox_events_pending_created (created_at) WHERE status = 'PENDING'` (partial index) |
 
 ### 3.3. Cấu trúc Package & Class (`com.tuandatswe.memora.knowledge`)
 
 | Package | Class chính | Trách nhiệm |
 |---|---|---|
-| `config` | `MinioConfig`, `MinioProperties`, `UploadProperties` | `@ConfigurationProperties` dạng `record` và bean `MinioClient`. |
+| `config` | `MinioConfig`, `MinioProperties`, `UploadProperties`, `OutboxProperties` | `@ConfigurationProperties` dạng `record` và bean `MinioClient`. |
 | `common` | `ApiExceptionHandler`, `ResourceNotFoundException`, `InvalidRequestException` | Chuẩn hóa lỗi HTTP theo RFC 7807 (`ProblemDetail`). |
 | `workspace` | `controller/WorkspaceController`, `service/WorkspaceService`, `repository/WorkspaceRepository`, `entity/Workspace`, `dto/*` | Tạo/liệt kê workspace và kiểm tra quyền sở hữu. |
-| `document` | `controller/DocumentController`, `service/DocumentService`, `service/MinioStorageService`, `messaging/DocumentEventPublisher`, `messaging/DocumentProcessedListener`, `entity/Document`, `entity/DocumentStatus`, `dto/*` | Vòng đời Presigned URL, kiểm tra MinIO, gửi/nhận Kafka và quản lý chuyển trạng thái domain (`markPending`, `markReady`, `markFailed`). |
+| `document` | `controller/DocumentController`, `service/DocumentService`, `service/MinioStorageService`, `messaging/DocumentEventPublisher`, `messaging/DocumentProcessedListener`, `entity/Document`, `entity/DocumentStatus`, `dto/*` | Vòng đời Presigned URL, kiểm tra MinIO, ghi outbox, lắng nghe Kafka và quản lý chuyển trạng thái domain (`markPending`, `markReady`, `markFailed`). |
+| `outbox` | `entity/OutboxEvent`, `entity/OutboxStatus`, `repository/OutboxEventRepository`, `service/OutboxService`, `relay/OutboxRelayService`, `relay/OutboxRelayWorker` | Ghi Transactional Outbox (`Propagation.MANDATORY`) và relay nền sang Kafka dùng `FOR UPDATE SKIP LOCKED` kèm cơ chế đếm retry/lỗi. |
 | `search` | `controller/InternalSearchController`, `service/SearchService`, `repository/VectorSearchRepository`, `dto/*` | Kiểm tra đúng `768` chiều, giới hạn `topK` (`1..20`), chạy câu SQL HNSW qua `JdbcTemplate`. |
 
 ### 3.4. Kiểm thử tự động
 - `DocumentStateTest`: Unit test kiểm tra các quy tắc chuyển trạng thái hợp lệ/không hợp lệ của `Document` (`markPending`, `markReady`, `markFailed`).
+- `OutboxEventTest`: Unit test kiểm tra chuyển trạng thái `PUBLISHED`, đếm `retryCount`, cắt gọn `lastError` và đánh dấu `FAILED`.
 - `KnowledgeVectorSearchIntegrationTest`: Integration test với Testcontainers (`pgvector/pgvector:pg16`) kiểm chứng xếp hạng cosine similarity, cô lập `workspace_id` và lọc trạng thái `READY`.
+- `OutboxRelayIntegrationTest`: Integration test với Testcontainers kiểm chứng commit nguyên tử `Document` + `OutboxEvent`, ràng buộc `Propagation.MANDATORY`, relay sang Kafka thành `PUBLISHED`, và cơ chế retry sang `FAILED`.
 
 ---
 
@@ -142,13 +151,13 @@ sequenceDiagram
 | Gọi `/confirm` 2 lần trên cùng 1 tài liệu | `Document.markPending()` từ chối nếu trạng thái không phải `UPLOADING` (`IllegalStateException` → HTTP `400`). |
 | Workspace không tồn tại hoặc thuộc user khác | Ném `ResourceNotFoundException` → HTTP `404 Not Found` (tránh lộ sự tồn tại của ID workspace khác). |
 | Vector tìm kiếm sai số chiều (khác `768`) | `SearchService` ném `InvalidRequestException` → HTTP `400 Bad Request`. |
-| Lỗi Dual-Write (DB đã commit `PENDING` nhưng Kafka lỗi) | **Giới hạn có chủ đích của Phase 1** — sẽ giải quyết ở Phase 2 bằng **Transactional Outbox**. |
+| Kafka tạm thời mất kết nối lúc `/confirm` | Đã xử lý bằng **Transactional Outbox**: `Document(PENDING)` và `outbox_events(PENDING)` commit nguyên tử; `OutboxRelayWorker` tự retry tối đa `max-retries` (`5`) trước khi đánh dấu `FAILED`. |
+| Nhiều Pod `knowledge-api` cùng quét `outbox_events` song song | `OutboxEventRepository.findPendingBatchForUpdate()` dùng `FOR UPDATE SKIP LOCKED` của PostgreSQL nên các Pod không bao giờ bốc trùng cùng 1 dòng. |
 
 ---
 
 ## 6. Quy ước & Lưu ý nâng cấp
 - **Cấu hình môi trường:** `application.yaml` tự nạp file `.env` ở root qua `spring.config.import`. Xem các biến mẫu trong `.env.example`: `KNOWLEDGE_DB_HOST`, `KNOWLEDGE_DB_PORT`, `KNOWLEDGE_DB_NAME`, `KNOWLEDGE_DB_USER`, `KNOWLEDGE_DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVERS`, `MINIO_ENDPOINT`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `MINIO_BUCKET`.
-- **Kế hoạch nâng cấp Phase 2:**
-  - Thay lời gọi `KafkaTemplate.send()` trực tiếp trong `DocumentService.confirmUpload()` bằng **Transactional Outbox** (`outbox_events` + relay worker).
+- **Kế hoạch nâng cấp tiếp theo trong Phase 2:**
   - Nâng cấp `VectorSearchRepository` lên **Hybrid Search** kết hợp `pgvector` HNSW + PostgreSQL Full-Text Search (`content_tsv`) theo thuật toán **Reciprocal Rank Fusion (RRF)** — trường `InternalSearchRequest.queryText` đã có sẵn để giữ tương thích ngược.
-  - Bổ sung `DELETE /api/v1/workspaces/{workspaceId}/documents/{documentId}` phát sự kiện `document.deleted`.
+  - Bổ sung `DELETE /api/v1/workspaces/{workspaceId}/documents/{documentId}` ghi sự kiện `document.deleted` qua `OutboxService`.
