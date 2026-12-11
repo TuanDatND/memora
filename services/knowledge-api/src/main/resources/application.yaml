@@ -41,3 +41,9 @@ memora:
     presigned-expiry-minutes: 10
   upload:
     max-file-size-bytes: 20971520 # 20MB
+  outbox:
+    relay-enabled: true
+    poll-interval-ms: 1000
+    batch-size: 50
+    max-retries: 5
+    send-timeout-seconds: 5
