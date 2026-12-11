@@ -3,7 +3,7 @@
 # Knowledge API (`services/knowledge-api`)
 
 > **Summary:** Core domain service responsible for multi-workspace management, MinIO Presigned URL document uploads, Kafka indexing orchestration, and internal vector search over `pgvector`.  
-> **Scope:** `services/knowledge-api` (`com.tuandatswe.memora.knowledge`, port `8081`) · **Phase:** `Phase 1`
+> **Scope:** `services/knowledge-api` (`com.tuandatswe.memora.knowledge`, port `8081`) · **Phase:** `Phase 1–2`
 
 ---
 
@@ -39,9 +39,14 @@ sequenceDiagram
     Client->>MinIO: PUT file directly to uploadUrl
     Client->>KAPI: POST /api/v1/workspaces/{wsId}/documents/{docId}/confirm
     KAPI->>MinIO: statObject(storageKey)
-    KAPI->>KDB: Update Document (status = PENDING)
-    KAPI--)Kafka: Publish document.uploaded (key = documentId)
+    KAPI->>KDB: TX: Update Document (PENDING) + Insert outbox_events (PENDING)
     KAPI-->>Client: 202 Accepted
+
+    loop OutboxRelayWorker (every 1s, FOR UPDATE SKIP LOCKED)
+        KAPI->>KDB: Claim PENDING batch
+        KAPI--)Kafka: Publish document.uploaded (key = documentId)
+        KAPI->>KDB: Mark outbox_events = PUBLISHED
+    end
 
     Kafka--)Worker: Consume document.uploaded
     Worker--)Kafka: Publish document.processed (READY / FAILED)
@@ -63,27 +68,31 @@ sequenceDiagram
 | `GET` | `/api/v1/workspaces/{workspaceId}/documents` | `200` | `DocumentController` | List documents and statuses in a workspace. |
 | `POST` | `/internal/v1/workspaces/{workspaceId}/search` | `200` | `InternalSearchController` | **Internal API:** Cosine similarity search (`pgvector` `<=>`) over `READY` document chunks. |
 
-### 3.2. Database Schema (`V1__init_knowledge_schema.sql`)
+### 3.2. Database Schema (`V1__init_knowledge_schema.sql`, `V2__add_outbox_events.sql`)
 
 | Table | Key Columns & Constraints | Indexes |
 |---|---|---|
 | `workspaces` | `id UUID PK`, `owner_id UUID`, `name VARCHAR(120)`, `created_at TIMESTAMPTZ` | `idx_workspaces_owner_id (owner_id)` |
 | `documents` | `id UUID PK`, `workspace_id FK`, `storage_key UNIQUE`, `size_bytes > 0`, `status CHECK (...)`, `chunk_count`, `embedding_model`, `error_message`, `version BIGINT` (`@Version`) | `idx_documents_workspace_status (workspace_id, status)` |
 | `document_chunks` | `id UUID PK`, `workspace_id UUID` (denormalized), `document_id FK`, `document_version`, `chunk_index`, `page_number`, `content`, `embedding vector(768)`, `content_tsv tsvector GENERATED STORED`, `UNIQUE (document_id, document_version, chunk_index)` | `idx_document_chunks_workspace_doc`, `idx_document_chunks_embedding_hnsw` (HNSW `vector_cosine_ops`), `idx_document_chunks_content_tsv_gin` (GIN) |
+| `outbox_events` | `id UUID PK`, `aggregate_type`, `aggregate_id`, `topic`, `partition_key`, `event_type`, `payload JSONB`, `status CHECK ('PENDING', 'PUBLISHED', 'FAILED')`, `retry_count`, `last_error`, `created_at`, `published_at` | `idx_outbox_events_pending_created (created_at) WHERE status = 'PENDING'` (partial index) |
 
 ### 3.3. Package & Class Structure (`com.tuandatswe.memora.knowledge`)
 
 | Package | Key Classes | Responsibility |
 |---|---|---|
-| `config` | `MinioConfig`, `MinioProperties`, `UploadProperties` | Type-safe `@ConfigurationProperties` records & `MinioClient` bean. |
+| `config` | `MinioConfig`, `MinioProperties`, `UploadProperties`, `OutboxProperties` | Type-safe `@ConfigurationProperties` records & `MinioClient` bean. |
 | `common` | `ApiExceptionHandler`, `ResourceNotFoundException`, `InvalidRequestException` | Centralized RFC 7807 `ProblemDetail` error responses. |
 | `workspace` | `controller/WorkspaceController`, `service/WorkspaceService`, `repository/WorkspaceRepository`, `entity/Workspace`, `dto/*` | Workspace creation, listing, and ownership enforcement. |
-| `document` | `controller/DocumentController`, `service/DocumentService`, `service/MinioStorageService`, `messaging/DocumentEventPublisher`, `messaging/DocumentProcessedListener`, `entity/Document`, `entity/DocumentStatus`, `dto/*` | Presigned URL lifecycle, MinIO verification, Kafka publish/consume, and domain state transitions (`markPending`, `markReady`, `markFailed`). |
+| `document` | `controller/DocumentController`, `service/DocumentService`, `service/MinioStorageService`, `messaging/DocumentEventPublisher`, `messaging/DocumentProcessedListener`, `entity/Document`, `entity/DocumentStatus`, `dto/*` | Presigned URL lifecycle, MinIO verification, outbox enqueueing, Kafka status listener, and domain state transitions (`markPending`, `markReady`, `markFailed`). |
+| `outbox` | `entity/OutboxEvent`, `entity/OutboxStatus`, `repository/OutboxEventRepository`, `service/OutboxService`, `relay/OutboxRelayService`, `relay/OutboxRelayWorker` | Transactional Outbox persistence (`Propagation.MANDATORY`) and scheduled Kafka relay using `FOR UPDATE SKIP LOCKED` with retry/failure tracking. |
 | `search` | `controller/InternalSearchController`, `service/SearchService`, `repository/VectorSearchRepository`, `dto/*` | Dimension validation (`768`), `topK` clamping (`1..20`), and `pgvector` HNSW cosine search via `JdbcTemplate`. |
 
 ### 3.4. Automated Tests
 - `DocumentStateTest`: Unit tests verifying valid/invalid `Document` status transitions (`markPending`, `markReady`, `markFailed`).
+- `OutboxEventTest`: Unit tests verifying `OutboxEvent` publish transitions, retry counting, error truncation, and `FAILED` terminal state.
 - `KnowledgeVectorSearchIntegrationTest`: Testcontainers (`pgvector/pgvector:pg16`) integration test verifying cosine similarity ranking, `workspace_id` isolation, and `READY` status filtering.
+- `OutboxRelayIntegrationTest`: Testcontainers integration test verifying atomic `Document` + `OutboxEvent` commit, `Propagation.MANDATORY` enforcement, Kafka relay to `PUBLISHED`, and retry-to-`FAILED` handling.
 
 ---
 
@@ -142,13 +151,13 @@ sequenceDiagram
 | Calling `/confirm` twice on the same document | `Document.markPending()` rejects non-`UPLOADING` state (`IllegalStateException` → HTTP `400`). |
 | Workspace not found or belongs to another owner | `ResourceNotFoundException` → HTTP `404 Not Found` (prevents workspace ID enumeration). |
 | Wrong `queryEmbedding` dimension (!= `768`) | `SearchService` throws `InvalidRequestException` → HTTP `400 Bad Request`. |
-| Dual-write failure (DB commits `PENDING`, Kafka fails) | **Known Phase 1 limitation** — resolved in Phase 2 via the **Transactional Outbox** pattern. |
+| Kafka broker temporarily unreachable during `/confirm` | Resolved via **Transactional Outbox**: `Document(PENDING)` and `outbox_events(PENDING)` commit atomically; `OutboxRelayWorker` retries up to `max-retries` (`5`) before marking the outbox row `FAILED`. |
+| Multiple `knowledge-api` replicas polling `outbox_events` concurrently | `OutboxEventRepository.findPendingBatchForUpdate()` uses PostgreSQL `FOR UPDATE SKIP LOCKED` so concurrent pods never claim the same pending row. |
 
 ---
 
 ## 6. Conventions & Evolution Notes
 - **Environment Configuration:** `application.yaml` imports root `.env` automatically via `spring.config.import`. Key variables (see `.env.example`): `KNOWLEDGE_DB_HOST`, `KNOWLEDGE_DB_PORT`, `KNOWLEDGE_DB_NAME`, `KNOWLEDGE_DB_USER`, `KNOWLEDGE_DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVERS`, `MINIO_ENDPOINT`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `MINIO_BUCKET`.
-- **Phase 2 Planned Upgrades:**
-  - Replace direct `KafkaTemplate.send()` in `DocumentService.confirmUpload()` with **Transactional Outbox** (`outbox_events` table + relay worker).
+- **Phase 2 Remaining Upgrades:**
   - Upgrade `VectorSearchRepository` to **Hybrid Search** combining `pgvector` HNSW + PostgreSQL Full-Text Search (`content_tsv`) via **Reciprocal Rank Fusion (RRF)** — `InternalSearchRequest.queryText` is already present for backward compatibility.
-  - Add `DELETE /api/v1/workspaces/{workspaceId}/documents/{documentId}` emitting `document.deleted`.
+  - Add `DELETE /api/v1/workspaces/{workspaceId}/documents/{documentId}` enqueueing `document.deleted` via `OutboxService`.
