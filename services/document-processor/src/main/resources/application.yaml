@@ -38,3 +38,10 @@ memora:
       embedding-model: ${GEMINI_EMBEDDING_MODEL:gemini-embedding-001}
       embedding-dimensions: 768
       batch-size: 50
+
+  kafka:
+    retry:
+      attempts: 4
+      initial-delay-ms: 2000
+      multiplier: 4.0
+      max-delay-ms: 30000

@@ -33,51 +33,51 @@ public class DocumentIndexingService {
 
     public void process(DocumentUploadedPayload payload) {
         log.info("Start indexing documentId={} fileName={}", payload.documentId(), payload.fileName());
+
+        chunkRepository.markDocumentIndexing(payload.documentId());
+
+        byte[] fileBytes = minioDownloadService.download(payload.storageKey());
+
+        List<PageContent> pages;
         try {
-            chunkRepository.markDocumentIndexing(payload.documentId());
-
-            byte[] fileBytes = minioDownloadService.download(payload.storageKey());
-            List<PageContent> pages = documentParser.parse(fileBytes, payload.fileName(), payload.contentType());
-            List<TextChunk> chunks = textChunker.chunk(pages);
-
-            if (chunks.isEmpty()) {
-                publishProcessed(DocumentProcessedPayload.failed(
-                        payload.documentId(),
-                        payload.workspaceId(),
-                        payload.documentVersion(),
-                        "No extractable text found in document"
-                ));
-                return;
-            }
-
-            List<String> texts = chunks.stream().map(TextChunk::content).toList();
-            List<float[]> vectors = embeddingProvider.embedDocuments(texts);
-
-            chunkRepository.saveAllChunks(
-                    payload.workspaceId(),
-                    payload.documentId(),
-                    payload.documentVersion(),
-                    chunks,
-                    vectors
-            );
-
-            publishProcessed(DocumentProcessedPayload.ready(
-                    payload.documentId(),
-                    payload.workspaceId(),
-                    payload.documentVersion(),
-                    chunks.size(),
-                    embeddingProvider.modelName()
-            ));
-            log.info("Finished indexing documentId={} ({} chunks)", payload.documentId(), chunks.size());
-        } catch (Exception ex) {
-            log.error("Failed indexing documentId={}", payload.documentId(), ex);
-            publishProcessed(DocumentProcessedPayload.failed(
-                    payload.documentId(),
-                    payload.workspaceId(),
-                    payload.documentVersion(),
-                    truncateError(ex.getMessage())
-            ));
+            pages = documentParser.parse(fileBytes, payload.fileName(), payload.contentType());
+        } catch (IllegalArgumentException ex) {
+            throw new NonRetryableIndexingException(ex.getMessage(), ex);
         }
+
+        List<TextChunk> chunks = textChunker.chunk(pages);
+        if (chunks.isEmpty()) {
+            throw new NonRetryableIndexingException("No extractable text found in document");
+        }
+
+        List<String> texts = chunks.stream().map(TextChunk::content).toList();
+        List<float[]> vectors = embeddingProvider.embedDocuments(texts);
+
+        chunkRepository.saveAllChunks(
+                payload.workspaceId(),
+                payload.documentId(),
+                payload.documentVersion(),
+                chunks,
+                vectors
+        );
+
+        publishProcessed(DocumentProcessedPayload.ready(
+                payload.documentId(),
+                payload.workspaceId(),
+                payload.documentVersion(),
+                chunks.size(),
+                embeddingProvider.modelName()
+        ));
+        log.info("Finished indexing documentId={} ({} chunks)", payload.documentId(), chunks.size());
+    }
+
+    public void publishFailed(DocumentUploadedPayload payload, String errorMessage) {
+        publishProcessed(DocumentProcessedPayload.failed(
+                payload.documentId(),
+                payload.workspaceId(),
+                payload.documentVersion(),
+                truncateError(errorMessage)
+        ));
     }
 
     private void publishProcessed(DocumentProcessedPayload payload) {
