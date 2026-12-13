@@ -27,6 +27,17 @@ public class DocumentChunkRepository {
             ON CONFLICT (document_id, document_version, chunk_index) DO NOTHING
             """;
 
+    private static final String DELETE_CHUNKS_SQL = """
+            DELETE FROM document_chunks
+            WHERE document_id = ?
+            """;
+
+    private static final String MARK_DELETED_SQL = """
+            UPDATE documents
+            SET status = 'DELETED', chunk_count = 0, updated_at = now()
+            WHERE id = ?
+            """;
+
     private final JdbcTemplate jdbcTemplate;
 
     public void markDocumentIndexing(UUID documentId) {
@@ -56,6 +67,13 @@ public class DocumentChunkRepository {
             ps.setString(7, chunk.content());
             ps.setString(8, toPgVectorLiteral(vector));
         });
+    }
+
+    @Transactional
+    public int deleteChunksAndMarkDeleted(UUID documentId) {
+        int deletedChunks = jdbcTemplate.update(DELETE_CHUNKS_SQL, documentId);
+        jdbcTemplate.update(MARK_DELETED_SQL, documentId);
+        return deletedChunks;
     }
 
     private String toPgVectorLiteral(float[] vector) {

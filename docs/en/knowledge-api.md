@@ -65,7 +65,8 @@ sequenceDiagram
 | `GET` | `/api/v1/workspaces` | `200` | `WorkspaceController` | List workspaces owned by the caller, newest first. |
 | `POST` | `/api/v1/workspaces/{workspaceId}/documents/upload-url` | `201` | `DocumentController` | Validate extension (`.pdf`, `.md`, `.txt`) & max size (`20MB`), create `UPLOADING` record, return Presigned PUT URL. |
 | `POST` | `/api/v1/workspaces/{workspaceId}/documents/{documentId}/confirm` | `202` | `DocumentController` | Verify uploaded object via MinIO `statObject()`, mark `PENDING`, publish `document.uploaded`. |
-| `GET` | `/api/v1/workspaces/{workspaceId}/documents` | `200` | `DocumentController` | List documents and statuses in a workspace. |
+| `GET` | `/api/v1/workspaces/{workspaceId}/documents` | `200` | `DocumentController` | List non-`DELETED` documents and statuses in a workspace. |
+| `DELETE` | `/api/v1/workspaces/{workspaceId}/documents/{documentId}` | `202` | `DocumentController` | Idempotently mark document `DELETING` and enqueue `document.deleted` via Outbox for async chunk & MinIO cleanup. |
 | `POST` | `/internal/v1/workspaces/{workspaceId}/search` | `200` | `InternalSearchController` | **Internal API:** Cosine similarity search (`pgvector` `<=>`) over `READY` document chunks. |
 
 ### 3.2. Database Schema (`V1__init_knowledge_schema.sql`, `V2__add_outbox_events.sql`)
@@ -160,4 +161,3 @@ sequenceDiagram
 - **Environment Configuration:** `application.yaml` imports root `.env` automatically via `spring.config.import`. Key variables (see `.env.example`): `KNOWLEDGE_DB_HOST`, `KNOWLEDGE_DB_PORT`, `KNOWLEDGE_DB_NAME`, `KNOWLEDGE_DB_USER`, `KNOWLEDGE_DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVERS`, `MINIO_ENDPOINT`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `MINIO_BUCKET`.
 - **Phase 2 Remaining Upgrades:**
   - Upgrade `VectorSearchRepository` to **Hybrid Search** combining `pgvector` HNSW + PostgreSQL Full-Text Search (`content_tsv`) via **Reciprocal Rank Fusion (RRF)** — `InternalSearchRequest.queryText` is already present for backward compatibility.
-  - Add `DELETE /api/v1/workspaces/{workspaceId}/documents/{documentId}` enqueueing `document.deleted` via `OutboxService`.

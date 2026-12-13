@@ -1,5 +1,14 @@
 package com.tuandatswe.memora.knowledge.document.service;
 
+import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.tuandatswe.memora.knowledge.common.InvalidRequestException;
 import com.tuandatswe.memora.knowledge.common.ResourceNotFoundException;
 import com.tuandatswe.memora.knowledge.config.UploadProperties;
@@ -7,19 +16,13 @@ import com.tuandatswe.memora.knowledge.document.dto.CreateUploadUrlRequest;
 import com.tuandatswe.memora.knowledge.document.dto.CreateUploadUrlResponse;
 import com.tuandatswe.memora.knowledge.document.dto.DocumentResponse;
 import com.tuandatswe.memora.knowledge.document.entity.Document;
+import com.tuandatswe.memora.knowledge.document.entity.DocumentStatus;
 import com.tuandatswe.memora.knowledge.document.messaging.DocumentEventPublisher;
 import com.tuandatswe.memora.knowledge.document.repository.DocumentRepository;
 import com.tuandatswe.memora.knowledge.workspace.service.WorkspaceService;
+
 import io.minio.StatObjectResponse;
 import lombok.RequiredArgsConstructor;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.time.Instant;
-import java.util.List;
-import java.util.Locale;
-import java.util.Set;
-import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -85,10 +88,26 @@ public class DocumentService {
         return DocumentResponse.from(saved);
     }
 
+    @Transactional
+    public void requestDelete(UUID workspaceId, UUID documentId, UUID ownerId) {
+        workspaceService.getOwnedOrThrow(workspaceId, ownerId);
+
+        Document document = documentRepository.findByIdAndWorkspaceId(documentId, workspaceId)
+                .orElseThrow(() -> new ResourceNotFoundException("Document not found: " + documentId));
+
+        if (document.getStatus() == DocumentStatus.DELETING || document.getStatus() == DocumentStatus.DELETED) {
+            return;
+        }
+
+        document.markDeleting(Instant.now());
+        Document saved = documentRepository.saveAndFlush(document);
+        eventPublisher.publishDocumentDeleted(saved);
+    }
+
     @Transactional(readOnly = true)
     public List<DocumentResponse> listDocuments(UUID workspaceId, UUID ownerId) {
         workspaceService.getOwnedOrThrow(workspaceId, ownerId);
-        return documentRepository.findAllByWorkspaceIdOrderByCreatedAtDesc(workspaceId)
+        return documentRepository.findAllByWorkspaceIdAndStatusNotOrderByCreatedAtDesc(workspaceId, DocumentStatus.DELETED)
                 .stream()
                 .map(DocumentResponse::from)
                 .toList();

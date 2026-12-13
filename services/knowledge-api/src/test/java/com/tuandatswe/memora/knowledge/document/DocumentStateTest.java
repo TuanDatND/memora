@@ -88,4 +88,26 @@ class DocumentStateTest {
         assertThat(doc.getStatus()).isEqualTo(DocumentStatus.READY);
         assertThat(doc.getErrorMessage()).isNull();
     }
+
+    @Test
+    void shouldTransitionToDeletingFromReady() {
+        Instant now = Instant.now();
+        Document doc = new Document(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                "old.pdf",
+                "application/pdf",
+                1000L,
+                "ws/doc/old.pdf",
+                now
+        );
+        doc.markPending(1000L, now);
+        doc.markReady(5, "gemini-embedding-001", now);
+
+        Instant deletedAt = now.plusSeconds(30);
+        doc.markDeleting(deletedAt);
+
+        assertThat(doc.getStatus()).isEqualTo(DocumentStatus.DELETING);
+        assertThat(doc.getUpdatedAt()).isEqualTo(deletedAt);
+    }
 }

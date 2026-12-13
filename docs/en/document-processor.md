@@ -46,6 +46,7 @@ flowchart LR
 | Direction | Topic | Consumer Group / Partition Key | Payload |
 |---|---|---|---|
 | Consume | `document.uploaded` | Group: `indexing-worker-group` | `EventEnvelope<DocumentUploadedPayload>` |
+| Consume | `document.deleted` | Group: `indexing-worker-group` | `EventEnvelope<DocumentDeletedPayload>` |
 | Produce | `document.processed` | Partition Key: `workspaceId` | `EventEnvelope<DocumentProcessedPayload>` (`READY` or `FAILED`) |
 
 ### 3.2. Package & Class Structure (`com.tuandatswe.memora.processor`)
@@ -53,17 +54,18 @@ flowchart LR
 | Package | Key Classes | Responsibility |
 |---|---|---|
 | `config` | `ProcessorConfig`, `MinioProperties`, `ChunkingProperties`, `GeminiProperties` | Top-level `@ConfigurationProperties` records, `MinioClient` bean, and `geminiRestClient` bean. |
-| `storage` | `MinioDownloadService` | Downloads raw file bytes from MinIO using `storageKey` (Claim Check pattern). |
+| `storage` | `MinioDownloadService` | Downloads raw file bytes and removes objects (`removeObject`) from MinIO using `storageKey` (Claim Check pattern). |
 | `parsing` | `DocumentParser`, `PageContent` | Extracts PDF text page-by-page (1-based `pageNumber`) via Apache PDFBox 3 (`Loader.loadPDF`); reads `.md`/`.txt` as UTF-8 (`pageNumber = null`). |
 | `chunking` | `TextChunker`, `TextChunk` | Normalizes whitespace and splits pages into overlapping chunks (`chunkSizeChars = 1800`, `overlapChars = 270`), preferring `\n\n`, `\n`, then space boundaries. |
 | `embedding` | `EmbeddingProvider`, `GeminiEmbeddingProvider` | Calls `/v1beta/models/{model}:batchEmbedContents` in batches (`batchSize = 50`) with `taskType = RETRIEVAL_DOCUMENT` and `outputDimensionality = 768`. |
-| `indexing` | `DocumentUploadedListener`, `DocumentIndexingService`, `DocumentChunkRepository`, `NonRetryableIndexingException` | Consumes Kafka events with `@RetryableTopic` + `@DltHandler`, classifies permanent vs transient errors, batch-inserts `CAST(? AS vector)` via `JdbcTemplate`, and publishes `document.processed`. |
+| `indexing` | `DocumentUploadedListener`, `DocumentIndexingService`, `DocumentDeletedListener`, `DocumentDeletionService`, `DocumentChunkRepository`, `NonRetryableIndexingException` | Consumes `document.uploaded` and `document.deleted` with `@RetryableTopic` + `@DltHandler`, manages vector batch inserts and async chunk + MinIO cleanup, and publishes `document.processed`. |
 
 ### 3.3. Automated Tests
 - `DocumentParserTest`: Unit tests verifying UTF-8 plain text/Markdown parsing and multi-page PDF text extraction with accurate `pageNumber`.
 - `TextChunkerTest`: Unit tests verifying overlap calculation, boundary-aware splitting, and page preservation.
 - `DocumentIndexingServiceTest`: Unit tests verifying non-retryable classification (corrupt PDF, empty text), transient error propagation for Kafka retry, `READY` event publishing, and `FAILED` error truncation.
 - `DocumentUploadedListenerTest`: Unit tests verifying `@RetryableTopic` exclusions (`.dlt` suffix, `NonRetryableIndexingException`, `JacksonException`) and `@DltHandler` failure publishing & malformed-JSON safety.
+- `DocumentDeletionServiceTest`: Unit tests verifying chunks are deleted in DB before removing the MinIO object, and blank `storageKey` handling.
 - `DocumentChunkRepositoryIntegrationTest`: Testcontainers (`pgvector/pgvector:pg16`) integration test verifying vector batch inserts and `ON CONFLICT (document_id, document_version, chunk_index) DO NOTHING` idempotency.
 
 ---
@@ -121,6 +123,5 @@ flowchart LR
 
 ## 6. Conventions & Evolution Notes
 - **Environment Configuration:** `application.yaml` imports root `.env` automatically via `spring.config.import`. Key variables (see `.env.example`): `KNOWLEDGE_DB_*`, `KAFKA_BOOTSTRAP_SERVERS`, `MINIO_*`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`.
-- **Phase 2 & 3 Remaining Upgrades:**
-  - Add consumer for `document.deleted` to clean up `document_chunks` and remove raw objects from MinIO.
+- **Phase 3 Planned Upgrades:**
   - Implement `OllamaEmbeddingProvider` alongside `GeminiEmbeddingProvider` (Phase 3 Hybrid AI).

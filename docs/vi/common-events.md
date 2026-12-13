@@ -74,6 +74,15 @@ File: `libs/common-events/src/main/java/com/tuandatswe/memora/events/DocumentPro
 | `embeddingModel` | `String` | Tên model embedding đã dùng (`null` nếu thất bại). |
 | `errorMessage` | `String` | Lý do lỗi hiển thị cho người dùng (`null` nếu thành công). |
 
+### 3.5. `DocumentDeletedPayload`
+File: `libs/common-events/src/main/java/com/tuandatswe/memora/events/DocumentDeletedPayload.java` (`EVENT_TYPE = "DOCUMENT_DELETED"`)
+
+| Trường | Kiểu | Mô tả |
+|---|---|---|
+| `documentId` | `UUID` | ID tài liệu yêu cầu xóa. |
+| `workspaceId` | `UUID` | ID workspace sở hữu (dùng cho `chat-service` xóa cache ở Phase 3). |
+| `storageKey` | `String` | Đường dẫn object trên MinIO cần xóa bất đồng bộ. |
+
 ---
 
 ## 4. Ví dụ sử dụng & Cấu trúc dữ liệu

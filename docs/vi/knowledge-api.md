@@ -65,7 +65,8 @@ sequenceDiagram
 | `GET` | `/api/v1/workspaces` | `200` | `WorkspaceController` | Liệt kê workspace của người dùng, mới nhất lên đầu. |
 | `POST` | `/api/v1/workspaces/{workspaceId}/documents/upload-url` | `201` | `DocumentController` | Validate đuôi file (`.pdf`, `.md`, `.txt`) & dung lượng tối đa (`20MB`), tạo bản ghi `UPLOADING`, trả Presigned PUT URL. |
 | `POST` | `/api/v1/workspaces/{workspaceId}/documents/{documentId}/confirm` | `202` | `DocumentController` | Kiểm tra object trên MinIO qua `statObject()`, chuyển `PENDING`, bắn `document.uploaded`. |
-| `GET` | `/api/v1/workspaces/{workspaceId}/documents` | `200` | `DocumentController` | Danh sách tài liệu và trạng thái trong workspace. |
+| `GET` | `/api/v1/workspaces/{workspaceId}/documents` | `200` | `DocumentController` | Danh sách tài liệu (ẩn các bản ghi `DELETED`) và trạng thái trong workspace. |
+| `DELETE` | `/api/v1/workspaces/{workspaceId}/documents/{documentId}` | `202` | `DocumentController` | Đánh dấu `DELETING` (idempotent) và ghi `document.deleted` vào Outbox để xóa chunks & file MinIO bất đồng bộ. |
 | `POST` | `/internal/v1/workspaces/{workspaceId}/search` | `200` | `InternalSearchController` | **Internal API:** Tìm kiếm độ tương đồng Cosine (`pgvector` `<=>`) trên các chunk thuộc tài liệu `READY`. |
 
 ### 3.2. Cấu trúc Database (`V1__init_knowledge_schema.sql`, `V2__add_outbox_events.sql`)
@@ -160,4 +161,3 @@ sequenceDiagram
 - **Cấu hình môi trường:** `application.yaml` tự nạp file `.env` ở root qua `spring.config.import`. Xem các biến mẫu trong `.env.example`: `KNOWLEDGE_DB_HOST`, `KNOWLEDGE_DB_PORT`, `KNOWLEDGE_DB_NAME`, `KNOWLEDGE_DB_USER`, `KNOWLEDGE_DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVERS`, `MINIO_ENDPOINT`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `MINIO_BUCKET`.
 - **Kế hoạch nâng cấp tiếp theo trong Phase 2:**
   - Nâng cấp `VectorSearchRepository` lên **Hybrid Search** kết hợp `pgvector` HNSW + PostgreSQL Full-Text Search (`content_tsv`) theo thuật toán **Reciprocal Rank Fusion (RRF)** — trường `InternalSearchRequest.queryText` đã có sẵn để giữ tương thích ngược.
-  - Bổ sung `DELETE /api/v1/workspaces/{workspaceId}/documents/{documentId}` ghi sự kiện `document.deleted` qua `OutboxService`.
