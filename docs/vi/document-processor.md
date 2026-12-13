@@ -3,7 +3,7 @@
 # Document Processor (`services/document-processor`)
 
 > **Tóm tắt:** Pure Kafka Worker chạy nền tải file từ MinIO, trích xuất văn bản theo từng trang, cắt chunk có overlap, gọi Gemini Embedding tạo vector 768 chiều và lưu vào `pgvector`.  
-> **Phạm vi:** `services/document-processor` (`com.tuandatswe.memora.processor`) · **Phase:** `Phase 1`
+> **Phạm vi:** `services/document-processor` (`com.tuandatswe.memora.processor`) · **Phase:** `Phase 1–2`
 
 ---
 
@@ -31,7 +31,10 @@ flowchart LR
     Parser --> Chunker["TextChunker\n(1800 ký tự, overlap 270)"]
     Chunker --> Embed["GeminiEmbeddingProvider\n(batchEmbedContents, 768d)"]
     Embed -->|"4. Batch insert\nON CONFLICT DO NOTHING"| KDB
-    Svc -->|"5. Bắn READY / FAILED"| KafkaOut[("Kafka\ndocument.processed")]
+    Svc -->|"5. Bắn READY"| KafkaOut[("Kafka\ndocument.processed")]
+    Listener -.->|"Lỗi tạm thời\n(2s -> 8s -> 30s)"| Retry[("Kafka Retry Topics")]
+    Listener -.->|"NonRetryable / Hết lượt"| DLT[("Kafka DLT\ndocument.uploaded.dlt")]
+    DLT -->|"@DltHandler\nBắn FAILED"| KafkaOut
 ```
 
 ---
@@ -54,11 +57,13 @@ flowchart LR
 | `parsing` | `DocumentParser`, `PageContent` | Trích xuất PDF theo từng trang (`pageNumber` từ 1) bằng Apache PDFBox 3 (`Loader.loadPDF`); đọc `.md`/`.txt` dạng UTF-8 (`pageNumber = null`). |
 | `chunking` | `TextChunker`, `TextChunk` | Chuẩn hóa khoảng trắng và chia đoạn có gối đầu (`chunkSizeChars = 1800`, `overlapChars = 270`), ưu tiên ngắt ở `\n\n`, `\n`, rồi dấu cách. |
 | `embedding` | `EmbeddingProvider`, `GeminiEmbeddingProvider` | Gọi `/v1beta/models/{model}:batchEmbedContents` theo lô (`batchSize = 50`) với `taskType = RETRIEVAL_DOCUMENT` và `outputDimensionality = 768`. |
-| `indexing` | `DocumentUploadedListener`, `DocumentIndexingService`, `DocumentChunkRepository` | Đón event Kafka, điều phối pipeline 6 bước, ghi hàng loạt `CAST(? AS vector)` qua `JdbcTemplate`, và bắn `document.processed`. |
+| `indexing` | `DocumentUploadedListener`, `DocumentIndexingService`, `DocumentChunkRepository`, `NonRetryableIndexingException` | Đón event Kafka với `@RetryableTopic` + `@DltHandler`, phân loại lỗi vĩnh viễn/tạm thời, ghi hàng loạt `CAST(? AS vector)` qua `JdbcTemplate`, và bắn `document.processed`. |
 
 ### 3.3. Kiểm thử tự động
 - `DocumentParserTest`: Unit test kiểm tra đọc `.md`/`.txt` UTF-8 và trích xuất PDF nhiều trang đúng `pageNumber`.
 - `TextChunkerTest`: Unit test kiểm tra logic overlap, ngắt ranh giới tự nhiên và bảo toàn số trang.
+- `DocumentIndexingServiceTest`: Unit test kiểm tra phân loại lỗi `NonRetryableIndexingException` (PDF hỏng, rỗng text), lan truyền lỗi tạm thời cho Kafka retry, bắn `READY` và cắt gọn lỗi `FAILED`.
+- `DocumentUploadedListenerTest`: Unit test kiểm tra cấu hình `@RetryableTopic` (hậu tố `.dlt`, loại trừ `NonRetryableIndexingException` & `JacksonException`) và xử lý `@DltHandler` an toàn với JSON hỏng.
 - `DocumentChunkRepositoryIntegrationTest`: Integration test với Testcontainers (`pgvector/pgvector:pg16`) kiểm chứng batch insert vector và tính Idempotent của `ON CONFLICT (document_id, document_version, chunk_index) DO NOTHING`.
 
 ---
@@ -107,16 +112,15 @@ flowchart LR
 | Tình huống | Cách xử lý |
 |---|---|
 | Kafka giao trùng `document.uploaded` (*at-least-once*) | `INSERT ... ON CONFLICT (document_id, document_version, chunk_index) DO NOTHING` chống trùng dòng và tránh lỗi unique constraint. |
-| PDF rỗng hoặc file scan ảnh không trích xuất được chữ | `chunks.isEmpty()` dừng sớm trước khi gọi Gemini và bắn `DocumentProcessedPayload.failed("No extractable text found in document")`. |
-| PDF hỏng / có mật khẩu hoặc lỗi hệ thống | Bắt ngoại lệ trong `DocumentIndexingService.process()`, ghi log, cắt gọn thông báo lỗi tối đa 500 ký tự và bắn `status = FAILED` lên `document.processed`. |
+| PDF rỗng hoặc file scan ảnh không trích xuất được chữ | Ném `NonRetryableIndexingException` → bỏ qua retry topics, chuyển thẳng sang `document.uploaded.dlt`, và `@DltHandler` bắn `status = FAILED`. |
+| PDF hỏng / đặt mật khẩu hoặc JSON lỗi định dạng | Lỗi từ `DocumentParser` được bọc thành `NonRetryableIndexingException` (cùng `JacksonException`) thuộc danh sách loại trừ retry → đẩy thẳng sang `document.uploaded.dlt`, phát `status = FAILED` (cắt gọn 500 ký tự) nếu đọc được payload. |
+| Lỗi tạm thời `429` / timeout mạng / MinIO | Không bị nuốt trong `DocumentIndexingService.process()` → `@RetryableTopic` tự động retry bất đồng bộ (`attempts = 4`, backoff `2s → 8s → 30s`) mà không chặn partition chính; hết lượt mới đẩy sang `@DltHandler` báo `FAILED`. |
 | Thiếu `GEMINI_API_KEY` | Fail-fast với `IllegalStateException("GEMINI_API_KEY is not configured")`. |
-| Lỗi tạm thời `429` / timeout mạng từ Gemini | **Nâng cấp Phase 2:** Phân loại lỗi retryable vs non-retryable bằng `@RetryableTopic` + Dead Letter Topic (`document.uploaded.dlt`). |
 
 ---
 
 ## 6. Quy ước & Lưu ý nâng cấp
 - **Cấu hình môi trường:** `application.yaml` tự nạp file `.env` ở root qua `spring.config.import`. Xem các biến mẫu trong `.env.example`: `KNOWLEDGE_DB_*`, `KAFKA_BOOTSTRAP_SERVERS`, `MINIO_*`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`.
-- **Kế hoạch nâng cấp Phase 2 & 3:**
-  - Gắn `@RetryableTopic` (backoff tăng dần) + Dead Letter Topic (`document.uploaded.dlt`), tách lỗi tạm thời khỏi lỗi PDF hỏng.
+- **Kế hoạch nâng cấp tiếp theo trong Phase 2 & 3:**
   - Bổ sung consumer cho `document.deleted` để xóa `document_chunks` và xóa file gốc trên MinIO.
   - Bổ sung `OllamaEmbeddingProvider` song song `GeminiEmbeddingProvider` (Phase 3 Hybrid AI).

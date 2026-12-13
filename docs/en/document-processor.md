@@ -3,7 +3,7 @@
 # Document Processor (`services/document-processor`)
 
 > **Summary:** Pure background Kafka worker that downloads uploaded files from MinIO, parses text page-by-page, chunks content with overlap, generates 768-dimensional embeddings via Gemini, and persists vectors into `pgvector`.  
-> **Scope:** `services/document-processor` (`com.tuandatswe.memora.processor`) · **Phase:** `Phase 1`
+> **Scope:** `services/document-processor` (`com.tuandatswe.memora.processor`) · **Phase:** `Phase 1–2`
 
 ---
 
@@ -31,7 +31,10 @@ flowchart LR
     Parser --> Chunker["TextChunker\n(1800 chars, 270 overlap)"]
     Chunker --> Embed["GeminiEmbeddingProvider\n(batchEmbedContents, 768d)"]
     Embed -->|"4. Batch insert\nON CONFLICT DO NOTHING"| KDB
-    Svc -->|"5. Publish READY / FAILED"| KafkaOut[("Kafka\ndocument.processed")]
+    Svc -->|"5. Publish READY"| KafkaOut[("Kafka\ndocument.processed")]
+    Listener -.->|"Transient error\n(2s -> 8s -> 30s)"| Retry[("Kafka Retry Topics")]
+    Listener -.->|"NonRetryable / Exhausted"| DLT[("Kafka DLT\ndocument.uploaded.dlt")]
+    DLT -->|"@DltHandler\nPublish FAILED"| KafkaOut
 ```
 
 ---
@@ -54,11 +57,13 @@ flowchart LR
 | `parsing` | `DocumentParser`, `PageContent` | Extracts PDF text page-by-page (1-based `pageNumber`) via Apache PDFBox 3 (`Loader.loadPDF`); reads `.md`/`.txt` as UTF-8 (`pageNumber = null`). |
 | `chunking` | `TextChunker`, `TextChunk` | Normalizes whitespace and splits pages into overlapping chunks (`chunkSizeChars = 1800`, `overlapChars = 270`), preferring `\n\n`, `\n`, then space boundaries. |
 | `embedding` | `EmbeddingProvider`, `GeminiEmbeddingProvider` | Calls `/v1beta/models/{model}:batchEmbedContents` in batches (`batchSize = 50`) with `taskType = RETRIEVAL_DOCUMENT` and `outputDimensionality = 768`. |
-| `indexing` | `DocumentUploadedListener`, `DocumentIndexingService`, `DocumentChunkRepository` | Consumes Kafka events, orchestrates the 6-step pipeline, batch-inserts `CAST(? AS vector)` via `JdbcTemplate`, and publishes `document.processed`. |
+| `indexing` | `DocumentUploadedListener`, `DocumentIndexingService`, `DocumentChunkRepository`, `NonRetryableIndexingException` | Consumes Kafka events with `@RetryableTopic` + `@DltHandler`, classifies permanent vs transient errors, batch-inserts `CAST(? AS vector)` via `JdbcTemplate`, and publishes `document.processed`. |
 
 ### 3.3. Automated Tests
 - `DocumentParserTest`: Unit tests verifying UTF-8 plain text/Markdown parsing and multi-page PDF text extraction with accurate `pageNumber`.
 - `TextChunkerTest`: Unit tests verifying overlap calculation, boundary-aware splitting, and page preservation.
+- `DocumentIndexingServiceTest`: Unit tests verifying non-retryable classification (corrupt PDF, empty text), transient error propagation for Kafka retry, `READY` event publishing, and `FAILED` error truncation.
+- `DocumentUploadedListenerTest`: Unit tests verifying `@RetryableTopic` exclusions (`.dlt` suffix, `NonRetryableIndexingException`, `JacksonException`) and `@DltHandler` failure publishing & malformed-JSON safety.
 - `DocumentChunkRepositoryIntegrationTest`: Testcontainers (`pgvector/pgvector:pg16`) integration test verifying vector batch inserts and `ON CONFLICT (document_id, document_version, chunk_index) DO NOTHING` idempotency.
 
 ---
@@ -107,16 +112,15 @@ flowchart LR
 | Scenario | Handling |
 |---|---|
 | Duplicate `document.uploaded` delivery (*at-least-once*) | `INSERT ... ON CONFLICT (document_id, document_version, chunk_index) DO NOTHING` prevents duplicate rows or constraint errors. |
-| Empty or scanned PDF with no extractable text | `chunks.isEmpty()` short-circuits before calling Gemini and emits `DocumentProcessedPayload.failed("No extractable text found in document")`. |
-| Corrupted / password-protected PDF or API error | Caught in `DocumentIndexingService.process()`, logged, truncated to 500 chars, and emitted as `status = FAILED` on `document.processed`. |
+| Empty or scanned PDF with no extractable text | Throws `NonRetryableIndexingException` → skips retry topics, routes directly to `document.uploaded.dlt`, and `@DltHandler` emits `status = FAILED`. |
+| Corrupted / password-protected PDF or malformed JSON | `DocumentParser` failure wrapped as `NonRetryableIndexingException` (and `JacksonException`) is excluded from retries → routed directly to `document.uploaded.dlt`, emitting `status = FAILED` (truncated to 500 chars) if payload is readable. |
+| Transient `429` / network / MinIO errors | Propagated out of `DocumentIndexingService.process()` → `@RetryableTopic` retries asynchronously (`attempts = 4`, backoff `2s → 8s → 30s`) without blocking the main partition; if all retries fail, `@DltHandler` emits `status = FAILED`. |
 | Missing `GEMINI_API_KEY` | Fails fast with `IllegalStateException("GEMINI_API_KEY is not configured")`. |
-| Transient `429` / network errors from Gemini | **Phase 2 upgrade:** Will classify retryable vs non-retryable exceptions using `@RetryableTopic` + Dead Letter Topic (`document.uploaded.dlt`). |
 
 ---
 
 ## 6. Conventions & Evolution Notes
 - **Environment Configuration:** `application.yaml` imports root `.env` automatically via `spring.config.import`. Key variables (see `.env.example`): `KNOWLEDGE_DB_*`, `KAFKA_BOOTSTRAP_SERVERS`, `MINIO_*`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`.
-- **Phase 2 & 3 Planned Upgrades:**
-  - Add `@RetryableTopic` (exponential backoff) + Dead Letter Topic (`document.uploaded.dlt`) distinguishing transient API errors from non-retryable corrupt PDFs.
+- **Phase 2 & 3 Remaining Upgrades:**
   - Add consumer for `document.deleted` to clean up `document_chunks` and remove raw objects from MinIO.
   - Implement `OllamaEmbeddingProvider` alongside `GeminiEmbeddingProvider` (Phase 3 Hybrid AI).
