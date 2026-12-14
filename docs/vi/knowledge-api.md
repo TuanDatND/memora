@@ -2,7 +2,7 @@
 
 # Knowledge API (`services/knowledge-api`)
 
-> **Tóm tắt:** Microservice nghiệp vụ cốt lõi quản lý Workspace, luồng upload tài liệu qua MinIO Presigned URL, điều phối sự kiện Kafka và cung cấp Internal Vector Search trên `pgvector`.  
+> **Tóm tắt:** Microservice nghiệp vụ cốt lõi quản lý Workspace, luồng upload tài liệu qua MinIO Presigned URL, điều phối Kafka qua Transactional Outbox và cung cấp Internal Hybrid Search (`pgvector` + Full-Text Search + RRF).  
 > **Phạm vi:** `services/knowledge-api` (`com.tuandatswe.memora.knowledge`, cổng `8081`) · **Phase:** `Phase 1–2`
 
 ---
@@ -67,7 +67,7 @@ sequenceDiagram
 | `POST` | `/api/v1/workspaces/{workspaceId}/documents/{documentId}/confirm` | `202` | `DocumentController` | Kiểm tra object trên MinIO qua `statObject()`, chuyển `PENDING`, bắn `document.uploaded`. |
 | `GET` | `/api/v1/workspaces/{workspaceId}/documents` | `200` | `DocumentController` | Danh sách tài liệu (ẩn các bản ghi `DELETED`) và trạng thái trong workspace. |
 | `DELETE` | `/api/v1/workspaces/{workspaceId}/documents/{documentId}` | `202` | `DocumentController` | Đánh dấu `DELETING` (idempotent) và ghi `document.deleted` vào Outbox để xóa chunks & file MinIO bất đồng bộ. |
-| `POST` | `/internal/v1/workspaces/{workspaceId}/search` | `200` | `InternalSearchController` | **Internal API:** Tìm kiếm độ tương đồng Cosine (`pgvector` `<=>`) trên các chunk thuộc tài liệu `READY`. |
+| `POST` | `/internal/v1/workspaces/{workspaceId}/search` | `200` | `InternalSearchController` | **Internal API:** Hybrid Search kết hợp Cosine Similarity (`pgvector` HNSW) + PostgreSQL Full-Text Search (`content_tsv`) bằng Reciprocal Rank Fusion (RRF, $k = 60$) trên các chunk `READY`. |
 
 ### 3.2. Cấu trúc Database (`V1__init_knowledge_schema.sql`, `V2__add_outbox_events.sql`)
 
@@ -87,12 +87,13 @@ sequenceDiagram
 | `workspace` | `controller/WorkspaceController`, `service/WorkspaceService`, `repository/WorkspaceRepository`, `entity/Workspace`, `dto/*` | Tạo/liệt kê workspace và kiểm tra quyền sở hữu. |
 | `document` | `controller/DocumentController`, `service/DocumentService`, `service/MinioStorageService`, `messaging/DocumentEventPublisher`, `messaging/DocumentProcessedListener`, `entity/Document`, `entity/DocumentStatus`, `dto/*` | Vòng đời Presigned URL, kiểm tra MinIO, ghi outbox, lắng nghe Kafka và quản lý chuyển trạng thái domain (`markPending`, `markReady`, `markFailed`). |
 | `outbox` | `entity/OutboxEvent`, `entity/OutboxStatus`, `repository/OutboxEventRepository`, `service/OutboxService`, `relay/OutboxRelayService`, `relay/OutboxRelayWorker` | Ghi Transactional Outbox (`Propagation.MANDATORY`) và relay nền sang Kafka dùng `FOR UPDATE SKIP LOCKED` kèm cơ chế đếm retry/lỗi. |
-| `search` | `controller/InternalSearchController`, `service/SearchService`, `repository/VectorSearchRepository`, `dto/*` | Kiểm tra đúng `768` chiều, giới hạn `topK` (`1..20`), chạy câu SQL HNSW qua `JdbcTemplate`. |
+| `search` | `controller/InternalSearchController`, `service/SearchService`, `service/RrfRankMerger`, `repository/VectorSearchRepository`, `dto/*` | Kiểm tra đúng `768` chiều, giới hạn `topK` (`1..20`), truy xuất ứng viên song song (`pgvector` HNSW + PostgreSQL `plainto_tsquery` GIN) và gộp hạng bằng RRF ($k = 60$). |
 
 ### 3.4. Kiểm thử tự động
-- `DocumentStateTest`: Unit test kiểm tra các quy tắc chuyển trạng thái hợp lệ/không hợp lệ của `Document` (`markPending`, `markReady`, `markFailed`).
+- `DocumentStateTest`: Unit test kiểm tra các quy tắc chuyển trạng thái hợp lệ/không hợp lệ của `Document` (`markPending`, `markReady`, `markFailed`, `markDeleting`).
 - `OutboxEventTest`: Unit test kiểm tra chuyển trạng thái `PUBLISHED`, đếm `retryCount`, cắt gọn `lastError` và đánh dấu `FAILED`.
-- `KnowledgeVectorSearchIntegrationTest`: Integration test với Testcontainers (`pgvector/pgvector:pg16`) kiểm chứng xếp hạng cosine similarity, cô lập `workspace_id` và lọc trạng thái `READY`.
+- `RrfRankMergerTest`: Unit test kiểm tra công thức RRF ($k = 60$), ưu tiên chunk xuất hiện ở cả 2 danh sách, fallback khi FTS rỗng và cắt theo `topK`.
+- `KnowledgeVectorSearchIntegrationTest`: Integration test với Testcontainers (`pgvector/pgvector:pg16`) kiểm chứng xếp hạng Hybrid RRF, cô lập `workspace_id` và lọc trạng thái `READY`.
 - `OutboxRelayIntegrationTest`: Integration test với Testcontainers kiểm chứng commit nguyên tử `Document` + `OutboxEvent`, ràng buộc `Propagation.MANDATORY`, relay sang Kafka thành `PUBLISHED`, và cơ chế retry sang `FAILED`.
 
 ---
@@ -159,5 +160,6 @@ sequenceDiagram
 
 ## 6. Quy ước & Lưu ý nâng cấp
 - **Cấu hình môi trường:** `application.yaml` tự nạp file `.env` ở root qua `spring.config.import`. Xem các biến mẫu trong `.env.example`: `KNOWLEDGE_DB_HOST`, `KNOWLEDGE_DB_PORT`, `KNOWLEDGE_DB_NAME`, `KNOWLEDGE_DB_USER`, `KNOWLEDGE_DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVERS`, `MINIO_ENDPOINT`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `MINIO_BUCKET`.
-- **Kế hoạch nâng cấp tiếp theo trong Phase 2:**
-  - Nâng cấp `VectorSearchRepository` lên **Hybrid Search** kết hợp `pgvector` HNSW + PostgreSQL Full-Text Search (`content_tsv`) theo thuật toán **Reciprocal Rank Fusion (RRF)** — trường `InternalSearchRequest.queryText` đã có sẵn để giữ tương thích ngược.
+- **Kế hoạch nâng cấp Phase 3 & 4:**
+  - Tích hợp xác thực JWT từ `api-gateway` (thay fallback `X-Owner-Id` bằng `sub` claim).
+  - Gắn Micrometer custom metrics (`rag_retrieval_duration_seconds`) và OpenTelemetry tracing.

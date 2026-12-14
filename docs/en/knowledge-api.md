@@ -2,7 +2,7 @@
 
 # Knowledge API (`services/knowledge-api`)
 
-> **Summary:** Core domain service responsible for multi-workspace management, MinIO Presigned URL document uploads, Kafka indexing orchestration, and internal vector search over `pgvector`.  
+> **Summary:** Core domain service responsible for multi-workspace management, MinIO Presigned URL document uploads, Transactional Outbox Kafka orchestration, and internal Hybrid Search (`pgvector` + Full-Text Search + RRF).  
 > **Scope:** `services/knowledge-api` (`com.tuandatswe.memora.knowledge`, port `8081`) · **Phase:** `Phase 1–2`
 
 ---
@@ -67,7 +67,7 @@ sequenceDiagram
 | `POST` | `/api/v1/workspaces/{workspaceId}/documents/{documentId}/confirm` | `202` | `DocumentController` | Verify uploaded object via MinIO `statObject()`, mark `PENDING`, publish `document.uploaded`. |
 | `GET` | `/api/v1/workspaces/{workspaceId}/documents` | `200` | `DocumentController` | List non-`DELETED` documents and statuses in a workspace. |
 | `DELETE` | `/api/v1/workspaces/{workspaceId}/documents/{documentId}` | `202` | `DocumentController` | Idempotently mark document `DELETING` and enqueue `document.deleted` via Outbox for async chunk & MinIO cleanup. |
-| `POST` | `/internal/v1/workspaces/{workspaceId}/search` | `200` | `InternalSearchController` | **Internal API:** Cosine similarity search (`pgvector` `<=>`) over `READY` document chunks. |
+| `POST` | `/internal/v1/workspaces/{workspaceId}/search` | `200` | `InternalSearchController` | **Internal API:** Hybrid Search combining `pgvector` HNSW cosine similarity + PostgreSQL Full-Text Search (`content_tsv`) via Reciprocal Rank Fusion (RRF, $k = 60$) over `READY` chunks. |
 
 ### 3.2. Database Schema (`V1__init_knowledge_schema.sql`, `V2__add_outbox_events.sql`)
 
@@ -87,12 +87,13 @@ sequenceDiagram
 | `workspace` | `controller/WorkspaceController`, `service/WorkspaceService`, `repository/WorkspaceRepository`, `entity/Workspace`, `dto/*` | Workspace creation, listing, and ownership enforcement. |
 | `document` | `controller/DocumentController`, `service/DocumentService`, `service/MinioStorageService`, `messaging/DocumentEventPublisher`, `messaging/DocumentProcessedListener`, `entity/Document`, `entity/DocumentStatus`, `dto/*` | Presigned URL lifecycle, MinIO verification, outbox enqueueing, Kafka status listener, and domain state transitions (`markPending`, `markReady`, `markFailed`). |
 | `outbox` | `entity/OutboxEvent`, `entity/OutboxStatus`, `repository/OutboxEventRepository`, `service/OutboxService`, `relay/OutboxRelayService`, `relay/OutboxRelayWorker` | Transactional Outbox persistence (`Propagation.MANDATORY`) and scheduled Kafka relay using `FOR UPDATE SKIP LOCKED` with retry/failure tracking. |
-| `search` | `controller/InternalSearchController`, `service/SearchService`, `repository/VectorSearchRepository`, `dto/*` | Dimension validation (`768`), `topK` clamping (`1..20`), and `pgvector` HNSW cosine search via `JdbcTemplate`. |
+| `search` | `controller/InternalSearchController`, `service/SearchService`, `service/RrfRankMerger`, `repository/VectorSearchRepository`, `dto/*` | Dimension validation (`768`), `topK` clamping (`1..20`), dual candidate retrieval (`pgvector` HNSW + PostgreSQL `plainto_tsquery` GIN), and RRF ($k = 60$) rank fusion. |
 
 ### 3.4. Automated Tests
-- `DocumentStateTest`: Unit tests verifying valid/invalid `Document` status transitions (`markPending`, `markReady`, `markFailed`).
+- `DocumentStateTest`: Unit tests verifying valid/invalid `Document` status transitions (`markPending`, `markReady`, `markFailed`, `markDeleting`).
 - `OutboxEventTest`: Unit tests verifying `OutboxEvent` publish transitions, retry counting, error truncation, and `FAILED` terminal state.
-- `KnowledgeVectorSearchIntegrationTest`: Testcontainers (`pgvector/pgvector:pg16`) integration test verifying cosine similarity ranking, `workspace_id` isolation, and `READY` status filtering.
+- `RrfRankMergerTest`: Unit tests verifying RRF ($k = 60$) dual-list boosting, empty-FTS fallback, and `topK` truncation.
+- `KnowledgeVectorSearchIntegrationTest`: Testcontainers (`pgvector/pgvector:pg16`) integration test verifying hybrid RRF ranking, `workspace_id` isolation, and `READY` status filtering.
 - `OutboxRelayIntegrationTest`: Testcontainers integration test verifying atomic `Document` + `OutboxEvent` commit, `Propagation.MANDATORY` enforcement, Kafka relay to `PUBLISHED`, and retry-to-`FAILED` handling.
 
 ---
@@ -159,5 +160,6 @@ sequenceDiagram
 
 ## 6. Conventions & Evolution Notes
 - **Environment Configuration:** `application.yaml` imports root `.env` automatically via `spring.config.import`. Key variables (see `.env.example`): `KNOWLEDGE_DB_HOST`, `KNOWLEDGE_DB_PORT`, `KNOWLEDGE_DB_NAME`, `KNOWLEDGE_DB_USER`, `KNOWLEDGE_DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVERS`, `MINIO_ENDPOINT`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `MINIO_BUCKET`.
-- **Phase 2 Remaining Upgrades:**
-  - Upgrade `VectorSearchRepository` to **Hybrid Search** combining `pgvector` HNSW + PostgreSQL Full-Text Search (`content_tsv`) via **Reciprocal Rank Fusion (RRF)** — `InternalSearchRequest.queryText` is already present for backward compatibility.
+- **Phase 3 Planned Upgrades:**
+  - Integrate with `api-gateway` JWT verification (replacing dev `X-Owner-Id` fallback with `sub` claim).
+  - Add Micrometer custom metrics (`rag_retrieval_duration_seconds`) and OpenTelemetry tracing.
