@@ -74,6 +74,15 @@ File: `libs/common-events/src/main/java/com/tuandatswe/memora/events/DocumentPro
 | `embeddingModel` | `String` | Embedding model identifier used (`null` on failure). |
 | `errorMessage` | `String` | Human-readable failure reason (`null` on success). |
 
+### 3.5. `DocumentDeletedPayload`
+File: `libs/common-events/src/main/java/com/tuandatswe/memora/events/DocumentDeletedPayload.java` (`EVENT_TYPE = "DOCUMENT_DELETED"`)
+
+| Field | Type | Description |
+|---|---|---|
+| `documentId` | `UUID` | ID of the document requested for deletion. |
+| `workspaceId` | `UUID` | Owning workspace ID (used by `chat-service` in Phase 3 for cache invalidation). |
+| `storageKey` | `String` | MinIO object key to remove asynchronously. |
+
 ---
 
 ## 4. Examples & Payloads

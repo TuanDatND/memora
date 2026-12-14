@@ -19,8 +19,10 @@ public class SearchService {
     private static final int EXPECTED_DIMENSIONS = 768;
     private static final int DEFAULT_TOP_K = 5;
     private static final int MAX_TOP_K = 20;
+    private static final int MIN_CANDIDATE_POOL = 20;
 
     private final VectorSearchRepository vectorSearchRepository;
+    private final RrfRankMerger rrfRankMerger;
 
     @Transactional(readOnly = true)
     public InternalSearchResponse search(UUID workspaceId, InternalSearchRequest request) {
@@ -34,10 +36,17 @@ public class SearchService {
         int topK = request.topK() == null
                 ? DEFAULT_TOP_K
                 : Math.min(Math.max(request.topK(), 1), MAX_TOP_K);
+        int candidateLimit = Math.max(MIN_CANDIDATE_POOL, topK * 4);
 
         String vectorLiteral = toPgVectorLiteral(request.queryEmbedding());
-        List<ChunkMatch> matches = vectorSearchRepository.searchByVector(workspaceId, vectorLiteral, topK);
-        return new InternalSearchResponse(matches);
+        List<ChunkMatch> vectorMatches = vectorSearchRepository.searchByVector(workspaceId, vectorLiteral, candidateLimit);
+
+        List<ChunkMatch> ftsMatches = (request.queryText() != null && !request.queryText().isBlank())
+                ? vectorSearchRepository.searchByFullText(workspaceId, request.queryText().trim(), candidateLimit)
+                : List.of();
+
+        List<ChunkMatch> fused = rrfRankMerger.merge(vectorMatches, ftsMatches, topK);
+        return new InternalSearchResponse(fused);
     }
 
     private String toPgVectorLiteral(List<Double> vector) {

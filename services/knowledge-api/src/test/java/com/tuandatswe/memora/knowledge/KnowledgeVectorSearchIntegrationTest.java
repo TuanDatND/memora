@@ -125,10 +125,12 @@ class KnowledgeVectorSearchIntegrationTest {
         assertThat(response.chunks().get(0).fileName()).isEqualTo("kafka-guide.pdf");
         assertThat(response.chunks().get(0).pageNumber()).isEqualTo(1);
         assertThat(response.chunks().get(0).content()).contains("Exact match chunk");
-        assertThat(response.chunks().get(0).score()).isGreaterThan(0.99);
+        // Appears rank 1 in both vector and FTS -> RRF score = 1/61 + 1/61 ~= 0.03279
+        assertThat(response.chunks().get(0).score()).isGreaterThan(response.chunks().get(1).score());
+        assertThat(response.chunks().get(0).score()).isGreaterThan(0.03);
 
         assertThat(response.chunks().get(1).pageNumber()).isEqualTo(2);
-        assertThat(response.chunks().get(1).score()).isLessThan(0.01);
+        assertThat(response.chunks().get(1).score()).isLessThan(0.02);
     }
 
     @Test

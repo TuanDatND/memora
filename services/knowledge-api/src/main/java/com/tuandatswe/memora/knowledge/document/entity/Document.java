@@ -107,4 +107,12 @@ public class Document {
         this.errorMessage = errorMessage;
         this.updatedAt = now;
     }
+
+    public void markDeleting(Instant now) {
+        if (this.status == DocumentStatus.DELETED) {
+            throw new IllegalStateException("Document is already deleted");
+        }
+        this.status = DocumentStatus.DELETING;
+        this.updatedAt = now;
+    }
 }

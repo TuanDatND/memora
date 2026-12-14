@@ -8,6 +8,7 @@ import com.tuandatswe.memora.knowledge.workspace.controller.WorkspaceController;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -47,6 +48,17 @@ public class DocumentController {
     ) {
         UUID resolvedOwner = ownerId != null ? ownerId : WorkspaceController.DEFAULT_DEV_OWNER_ID;
         return documentService.confirmUpload(workspaceId, documentId, resolvedOwner);
+    }
+
+    @DeleteMapping("/{documentId}")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public void deleteDocument(
+            @PathVariable UUID workspaceId,
+            @PathVariable UUID documentId,
+            @RequestHeader(value = "X-Owner-Id", required = false) UUID ownerId
+    ) {
+        UUID resolvedOwner = ownerId != null ? ownerId : WorkspaceController.DEFAULT_DEV_OWNER_ID;
+        documentService.requestDelete(workspaceId, documentId, resolvedOwner);
     }
 
     @GetMapping

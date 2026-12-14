@@ -1,5 +1,6 @@
 package com.tuandatswe.memora.knowledge.document.messaging;
 
+import com.tuandatswe.memora.events.DocumentDeletedPayload;
 import com.tuandatswe.memora.events.DocumentUploadedPayload;
 import com.tuandatswe.memora.events.KafkaTopics;
 import com.tuandatswe.memora.knowledge.document.entity.Document;
@@ -38,5 +39,25 @@ public class DocumentEventPublisher {
 
         log.info("Enqueued outbox eventId={} topic={} for documentId={}",
                 event.getId(), KafkaTopics.DOCUMENT_UPLOADED, document.getId());
+    }
+
+    public void publishDocumentDeleted(Document document) {
+        DocumentDeletedPayload payload = new DocumentDeletedPayload(
+                document.getId(),
+                document.getWorkspaceId(),
+                document.getStorageKey()
+        );
+
+        var event = outboxService.enqueue(
+                AGGREGATE_TYPE_DOCUMENT,
+                document.getId(),
+                KafkaTopics.DOCUMENT_DELETED,
+                document.getId().toString(),
+                DocumentDeletedPayload.EVENT_TYPE,
+                payload
+        );
+
+        log.info("Enqueued outbox eventId={} topic={} for documentId={}",
+                event.getId(), KafkaTopics.DOCUMENT_DELETED, document.getId());
     }
 }
