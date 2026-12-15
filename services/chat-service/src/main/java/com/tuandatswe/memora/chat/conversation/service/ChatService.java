@@ -1,8 +1,7 @@
 package com.tuandatswe.memora.chat.conversation.service;
 
-import com.tuandatswe.memora.chat.ai.LlmProvider;
-import com.tuandatswe.memora.chat.ai.QueryEmbeddingProvider;
 import com.tuandatswe.memora.chat.ai.RagPromptBuilder;
+import com.tuandatswe.memora.chat.ai.ResilientAiGateway;
 import com.tuandatswe.memora.chat.common.ResourceNotFoundException;
 import com.tuandatswe.memora.chat.config.RagProperties;
 import com.tuandatswe.memora.chat.conversation.dto.AskQuestionRequest;
@@ -37,10 +36,9 @@ public class ChatService {
 
     private final ConversationRepository conversationRepository;
     private final MessageRepository messageRepository;
-    private final QueryEmbeddingProvider embeddingProvider;
+    private final ResilientAiGateway resilientAiGateway;
     private final KnowledgeSearchClient knowledgeSearchClient;
     private final RagPromptBuilder ragPromptBuilder;
-    private final LlmProvider llmProvider;
     private final RagProperties ragProperties;
     private final ObjectMapper objectMapper;
 
@@ -117,7 +115,7 @@ public class ChatService {
         String question = request.question().trim();
         messageRepository.save(Message.userMessage(conversationId, question, Instant.now()));
 
-        List<Double> queryVector = embeddingProvider.embedQuery(question);
+        List<Double> queryVector = resilientAiGateway.embedQuery(question);
         List<RetrievedChunk> chunks = knowledgeSearchClient.search(
                 conversation.getWorkspaceId(),
                 question,
@@ -135,9 +133,12 @@ public class ChatService {
             modelUsed = "none";
         } else {
             String userPrompt = ragPromptBuilder.buildUserPrompt(question, chunks);
-            answer = llmProvider.generateAnswer(ragPromptBuilder.systemPrompt(), userPrompt);
+            ResilientAiGateway.LlmResult llmResult = resilientAiGateway.generateAnswerWithFallback(
+                    ragPromptBuilder.systemPrompt(), userPrompt, chunks
+            );
+            answer = llmResult.answer();
             citations = toCitations(chunks);
-            modelUsed = llmProvider.modelName();
+            modelUsed = llmResult.modelUsed();
         }
 
         int latencyMs = (int) ((System.nanoTime() - startNanos) / 1_000_000L);

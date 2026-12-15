@@ -15,8 +15,14 @@ import org.testcontainers.utility.DockerImageName;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -102,6 +108,48 @@ class DocumentChunkRepositoryIntegrationTest {
                 Integer.class, docId
         );
         assertThat(ftsHits).isEqualTo(1);
+    }
+
+    @Test
+    void shouldRemainIdempotentUnderConcurrentDuplicateSaves() throws Exception {
+        UUID wsId = insertWorkspace();
+        UUID docId = insertDocument(wsId, "concurrent-redelivery.pdf", "INDEXING");
+
+        int chunkCount = 20;
+        int threadCount = 10;
+        List<TextChunk> chunks = new ArrayList<>(chunkCount);
+        List<float[]> vectors = new ArrayList<>(chunkCount);
+        for (int i = 0; i < chunkCount; i++) {
+            chunks.add(new TextChunk(i, (i / 5) + 1, "Concurrent chunk content #" + i));
+            vectors.add(unitVector(i % 768));
+        }
+
+        CountDownLatch ready = new CountDownLatch(threadCount);
+        CountDownLatch start = new CountDownLatch(1);
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(threadCount)) {
+            List<Future<?>> futures = new ArrayList<>(threadCount);
+            for (int t = 0; t < threadCount; t++) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    chunkRepository.saveAllChunks(wsId, docId, 1L, chunks, vectors);
+                    return null;
+                }));
+            }
+
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            for (Future<?> f : futures) {
+                f.get(20, TimeUnit.SECONDS); // must complete with 0 exceptions
+            }
+        }
+
+        Integer rowCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM document_chunks WHERE document_id = ?", Integer.class, docId
+        );
+        assertThat(rowCount).isEqualTo(chunkCount);
     }
 
     private UUID insertWorkspace() {

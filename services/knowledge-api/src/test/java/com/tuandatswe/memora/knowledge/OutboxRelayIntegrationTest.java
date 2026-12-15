@@ -33,9 +33,19 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -49,6 +59,7 @@ import static org.mockito.Mockito.when;
 @SpringBootTest(properties = {
         "spring.kafka.listener.auto-startup=false",
         "memora.outbox.relay-enabled=false",
+        "memora.outbox.batch-size=5",
         "memora.outbox.max-retries=2"
 })
 @Testcontainers
@@ -180,5 +191,81 @@ class OutboxRelayIntegrationTest {
                 DocumentUploadedPayload.EVENT_TYPE,
                 "payload"
         )).isInstanceOf(IllegalTransactionStateException.class);
+    }
+
+    @Test
+    void shouldPublishEachOutboxEventExactlyOnceUnderConcurrentRelayWorkers() throws Exception {
+        int eventCount = 50;
+        int workerCount = 10;
+        Instant now = Instant.now();
+
+        List<OutboxEvent> seeded = new ArrayList<>(eventCount);
+        for (int i = 0; i < eventCount; i++) {
+            UUID aggregateId = UUID.randomUUID();
+            seeded.add(new OutboxEvent(
+                    UUID.randomUUID(),
+                    "DOCUMENT",
+                    aggregateId,
+                    KafkaTopics.DOCUMENT_UPLOADED,
+                    aggregateId.toString(),
+                    DocumentUploadedPayload.EVENT_TYPE,
+                    "{\"eventType\":\"DOCUMENT_UPLOADED\",\"seq\":" + i + "}",
+                    now.plusMillis(i)
+            ));
+        }
+        outboxEventRepository.saveAllAndFlush(seeded);
+
+        ConcurrentLinkedQueue<String> publishedKeys = new ConcurrentLinkedQueue<>();
+        when(kafkaTemplate.send(eq(KafkaTopics.DOCUMENT_UPLOADED), anyString(), anyString()))
+                .thenAnswer(invocation -> {
+                    String key = invocation.getArgument(1);
+                    Thread.sleep(5); // simulate broker latency so relay transactions overlap
+                    publishedKeys.add(key);
+                    RecordMetadata metadata = new RecordMetadata(
+                            new TopicPartition(KafkaTopics.DOCUMENT_UPLOADED, 0), 0L, 0, 0L, 0, 0
+                    );
+                    SendResult<String, String> result = new SendResult<>(
+                            new ProducerRecord<>(KafkaTopics.DOCUMENT_UPLOADED, key, "{}"),
+                            metadata
+                    );
+                    return CompletableFuture.completedFuture(result);
+                });
+
+        CountDownLatch ready = new CountDownLatch(workerCount);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger totalPublished = new AtomicInteger();
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(workerCount)) {
+            List<Future<?>> futures = new ArrayList<>(workerCount);
+            for (int w = 0; w < workerCount; w++) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    while (true) {
+                        int count = outboxRelayService.relayBatch();
+                        if (count == 0) {
+                            break;
+                        }
+                        totalPublished.addAndGet(count);
+                    }
+                    return null;
+                }));
+            }
+
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            for (Future<?> f : futures) {
+                f.get(30, TimeUnit.SECONDS);
+            }
+        }
+
+        // FOR UPDATE SKIP LOCKED must ensure all 50 events are published exactly once with 0 duplicates
+        assertThat(totalPublished.get()).isEqualTo(eventCount);
+        assertThat(publishedKeys).hasSize(eventCount);
+        assertThat(Set.copyOf(publishedKeys)).hasSize(eventCount);
+        assertThat(outboxEventRepository.findAll())
+                .hasSize(eventCount)
+                .allSatisfy(e -> assertThat(e.getStatus()).isEqualTo(OutboxStatus.PUBLISHED));
     }
 }

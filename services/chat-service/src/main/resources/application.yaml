@@ -1,6 +1,9 @@
 spring:
   application:
     name: chat-service
+  threads:
+    virtual:
+      enabled: true
   config:
     import: optional:file:.env[.properties],optional:file:../../.env[.properties]
 
@@ -35,3 +38,12 @@ memora:
       embedding-model: ${GEMINI_EMBEDDING_MODEL:gemini-embedding-001}
       embedding-dimensions: 768
       chat-model: ${GEMINI_CHAT_MODEL:gemini-2.5-flash}
+
+  resilience:
+    llm-timeout-seconds: 15
+    embedding-timeout-seconds: 8
+    sliding-window-size: 10
+    minimum-number-of-calls: 5
+    failure-rate-threshold: 50.0
+    wait-duration-in-open-state-seconds: 30
+    permitted-calls-in-half-open-state: 3

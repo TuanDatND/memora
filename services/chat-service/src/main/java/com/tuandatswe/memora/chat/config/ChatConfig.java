@@ -12,7 +12,8 @@ import java.time.Duration;
 @EnableConfigurationProperties({
         KnowledgeApiProperties.class,
         RagProperties.class,
-        GeminiProperties.class
+        GeminiProperties.class,
+        ResilienceProperties.class
 })
 public class ChatConfig {
 
