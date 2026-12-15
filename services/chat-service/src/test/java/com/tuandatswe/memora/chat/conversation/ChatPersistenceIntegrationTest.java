@@ -15,8 +15,15 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -86,5 +93,53 @@ class ChatPersistenceIntegrationTest {
         assertThatThrownBy(() -> messageRepository.saveAndFlush(Message.assistantMessage(
                 convId, "Answer 1 duplicate", "[]", "gemini-2.5-flash", 100, "dup-key", now.plusSeconds(3)
         ))).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void shouldAllowOnlyOneMessageUnderConcurrentDuplicateIdempotencyKeys() throws Exception {
+        UUID convId = UUID.randomUUID();
+        Instant now = Instant.now();
+        conversationRepository.saveAndFlush(
+                new Conversation(convId, UUID.randomUUID(), UUID.randomUUID(), "Concurrent Idem Test", now)
+        );
+
+        int threadCount = 20;
+        String sharedKey = "concurrent-idem-key";
+        CountDownLatch ready = new CountDownLatch(threadCount);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger succeeded = new AtomicInteger();
+        AtomicInteger rejected = new AtomicInteger();
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(threadCount)) {
+            List<Future<?>> futures = new ArrayList<>(threadCount);
+            for (int t = 0; t < threadCount; t++) {
+                int idx = t;
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    try {
+                        messageRepository.saveAndFlush(Message.assistantMessage(
+                                convId, "Answer #" + idx, "[]", "gemini-2.5-flash", 100, sharedKey, now.plusMillis(idx)
+                        ));
+                        succeeded.incrementAndGet();
+                    } catch (DataIntegrityViolationException ex) {
+                        rejected.incrementAndGet();
+                    }
+                    return null;
+                }));
+            }
+
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            for (Future<?> f : futures) {
+                f.get(20, TimeUnit.SECONDS);
+            }
+        }
+
+        // Partial unique index must guarantee exactly 1 insert succeeds and 19 duplicates are rejected
+        assertThat(succeeded.get()).isEqualTo(1);
+        assertThat(rejected.get()).isEqualTo(threadCount - 1);
+        assertThat(messageRepository.findAllByConversationIdOrderByCreatedAtAsc(convId)).hasSize(1);
     }
 }

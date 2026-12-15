@@ -3,7 +3,7 @@
 # Chat Service (`services/chat-service`)
 
 > **Tóm tắt:** Microservice hỏi đáp RAG quản lý các phiên hội thoại theo Workspace, sinh câu trả lời bám sát tài liệu kèm trích dẫn nguồn và lưu lịch sử trên `Chat DB` tách biệt.  
-> **Phạm vi:** `services/chat-service` (`com.tuandatswe.memora.chat`, cổng `8082`) · **Phase:** `Phase 1`
+> **Phạm vi:** `services/chat-service` (`com.tuandatswe.memora.chat`, cổng `8082`) · **Phase:** `Phase 1–2`
 
 ---
 
@@ -70,14 +70,15 @@ sequenceDiagram
 
 | Package | Class chính | Trách nhiệm |
 |---|---|---|
-| `config` | `ChatConfig`, `KnowledgeApiProperties`, `RagProperties`, `GeminiProperties` | Các record `@ConfigurationProperties` top-level và 2 bean `knowledgeRestClient` / `geminiRestClient` có timeout riêng. |
+| `config` | `ChatConfig`, `KnowledgeApiProperties`, `RagProperties`, `GeminiProperties`, `ResilienceProperties` | Các record `@ConfigurationProperties` top-level và 2 bean `knowledgeRestClient` / `geminiRestClient` có timeout riêng. |
 | `common` | `ApiExceptionHandler`, `ResourceNotFoundException` | Chuẩn hóa lỗi HTTP theo RFC 7807 (`404`, `400`, `502 Bad Gateway`). |
 | `retrieval` | `KnowledgeSearchClient`, `RetrievedChunk` | HTTP client đồng bộ gọi endpoint search nội bộ của `knowledge-api`. |
-| `ai` | `QueryEmbeddingProvider`, `LlmProvider`, `GeminiQueryEmbeddingProvider`, `GeminiLlmProvider`, `RagPromptBuilder` | Interface Port/Adapter cho Gemini `embedContent` (`RETRIEVAL_QUERY`), `generateContent` (`gemini-2.5-flash`) và bộ ghép prompt có trích dẫn. |
+| `ai` | `QueryEmbeddingProvider`, `LlmProvider`, `GeminiQueryEmbeddingProvider`, `GeminiLlmProvider`, `ResilientAiGateway`, `RagPromptBuilder` | Interface Port/Adapter cho Gemini `embedContent` (`RETRIEVAL_QUERY`), `generateContent` (`gemini-2.5-flash`), lớp bảo vệ Resilience4j Circuit Breaker + TimeLimiter (trên Virtual Threads Java 25) + Fallback trả kèm trích dẫn, và bộ ghép prompt. |
 | `conversation` | `controller/ChatController`, `service/ChatService`, `repository/*`, `entity/Conversation`, `entity/Message`, `entity/MessageRole`, `dto/*` | Lưu hội thoại & tin nhắn (`@ColumnTransformer(write = "?::jsonb")` cho `citations`), kiểm tra idempotency và điều phối RAG. |
 
 ### 3.4. Kiểm thử tự động
 - `RagPromptBuilderTest`: Unit test kiểm tra định dạng nguồn đánh số `[1] (file: ..., page ...)`, xử lý `pageNumber = null` cho `.md`/`.txt` và quy tắc grounding trong system prompt.
+- `ResilientAiGatewayTest`: Unit test kiểm tra luồng thành công, Circuit Breaker tự mở mạch (`OPEN`) và short-circuit khi lỗi lặp lại, và `TimeLimiter` kích hoạt fallback khi LLM treo quá thời gian quy định.
 - `ChatPersistenceIntegrationTest`: Integration test với Testcontainers (`postgres:16-alpine`) kiểm chứng Flyway migration, lưu/đọc `citations` kiểu `JSONB` và ràng buộc partial unique index của `idempotency_key`.
 
 ---
@@ -120,13 +121,12 @@ sequenceDiagram
 | Workspace chưa có chunk nào ở trạng thái `READY` | Bỏ qua bước gọi LLM và trả thông báo lịch sự (`modelUsed: "none"`, `citations: []`). |
 | Hội thoại không tồn tại hoặc thuộc user khác | Ném `ResourceNotFoundException` → HTTP `404 Not Found` (`ProblemDetail`). |
 | Thiếu `GEMINI_API_KEY` hoặc Gemini trả rỗng | `IllegalStateException` → HTTP `502 Bad Gateway` (`Downstream Service Error`). |
-| LLM / downstream sập hoặc treo | **Nâng cấp Phase 2:** Bọc các lời gọi AI & search bằng **Resilience4j** (Circuit Breaker + TimeLimiter + Fallback trả thẳng top-K đoạn trích để user tự đọc). |
+| LLM sập, treo quá `15s` hoặc Circuit Breaker đang `OPEN` | `ResilientAiGateway` (Resilience4j `CircuitBreaker` + `TimeLimiter`) tự ngắt mạch và trả về thông báo lịch sự (`modelUsed: "fallback"`) **kèm đầy đủ top-K `citations`** đã tìm được từ `knowledge-api` để user tự đọc trực tiếp. |
 
 ---
 
 ## 6. Quy ước & Lưu ý nâng cấp
 - **Cấu hình môi trường:** `application.yaml` tự nạp file `.env` ở root qua `spring.config.import`. Xem các biến mẫu trong `.env.example`: `CHAT_DB_HOST`, `CHAT_DB_PORT`, `CHAT_DB_NAME`, `CHAT_DB_USER`, `CHAT_DB_PASSWORD`, `KNOWLEDGE_API_BASE_URL`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_CHAT_MODEL`.
-- **Kế hoạch nâng cấp Phase 2 & 3:**
-  - Gắn **Resilience4j** Circuit Breaker + TimeLimiter + Fallback khi Gemini API gặp sự cố (Phase 2).
+- **Kế hoạch nâng cấp Phase 3:**
   - Bật **Redis Versioned Q&A Cache** (`rag:ws:{workspaceId}:ver` + `rag:qa:{workspaceId}:{ver}:{hash}`) và Kafka consumer (`chat-cache-group`) lắng nghe `document.processed` / `document.deleted` để xóa cache `O(1)` (Phase 3).
   - Bổ sung `OllamaQueryEmbeddingProvider` & `OllamaLlmProvider` cho mô hình Hybrid AI chuyển đổi qua biến môi trường (Phase 3).

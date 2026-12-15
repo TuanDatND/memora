@@ -3,7 +3,7 @@
 # Chat Service (`services/chat-service`)
 
 > **Summary:** RAG Q&A microservice managing per-workspace conversations, grounded LLM answer generation with inline citations, and persistent message history in an isolated `Chat DB`.  
-> **Scope:** `services/chat-service` (`com.tuandatswe.memora.chat`, port `8082`) · **Phase:** `Phase 1`
+> **Scope:** `services/chat-service` (`com.tuandatswe.memora.chat`, port `8082`) · **Phase:** `Phase 1–2`
 
 ---
 
@@ -70,14 +70,15 @@ sequenceDiagram
 
 | Package | Key Classes | Responsibility |
 |---|---|---|
-| `config` | `ChatConfig`, `KnowledgeApiProperties`, `RagProperties`, `GeminiProperties` | Top-level `@ConfigurationProperties` records and dedicated `knowledgeRestClient` / `geminiRestClient` beans with explicit timeouts. |
+| `config` | `ChatConfig`, `KnowledgeApiProperties`, `RagProperties`, `GeminiProperties`, `ResilienceProperties` | Top-level `@ConfigurationProperties` records and dedicated `knowledgeRestClient` / `geminiRestClient` beans with explicit timeouts. |
 | `common` | `ApiExceptionHandler`, `ResourceNotFoundException` | Centralized RFC 7807 `ProblemDetail` error mapping (`404`, `400`, `502 Bad Gateway`). |
 | `retrieval` | `KnowledgeSearchClient`, `RetrievedChunk` | Synchronous HTTP client calling `knowledge-api`'s internal search endpoint. |
-| `ai` | `QueryEmbeddingProvider`, `LlmProvider`, `GeminiQueryEmbeddingProvider`, `GeminiLlmProvider`, `RagPromptBuilder` | Port/Adapter interfaces for Gemini `embedContent` (`RETRIEVAL_QUERY`) and `generateContent` (`gemini-2.5-flash`), plus grounded prompt builder. |
+| `ai` | `QueryEmbeddingProvider`, `LlmProvider`, `GeminiQueryEmbeddingProvider`, `GeminiLlmProvider`, `ResilientAiGateway`, `RagPromptBuilder` | Port/Adapter interfaces for Gemini `embedContent` (`RETRIEVAL_QUERY`) and `generateContent` (`gemini-2.5-flash`), Resilience4j Circuit Breaker + TimeLimiter + graceful fallback gateway (backed by Java 25 Virtual Threads), and grounded prompt builder. |
 | `conversation` | `controller/ChatController`, `service/ChatService`, `repository/*`, `entity/Conversation`, `entity/Message`, `entity/MessageRole`, `dto/*` | Conversation & message persistence (`@ColumnTransformer(write = "?::jsonb")` for citations), idempotency lookup, and RAG orchestration. |
 
 ### 3.4. Automated Tests
 - `RagPromptBuilderTest`: Unit tests verifying numbered source formatting (`[1] (file: ..., page ...)`), handling of `null` page numbers for `.md`/`.txt`, and system prompt grounding rules.
+- `ResilientAiGatewayTest`: Unit tests verifying happy-path LLM generation, Circuit Breaker transitioning to `OPEN` and short-circuiting after repeated failures, and `TimeLimiter` timeout fallback returning retrieved source references.
 - `ChatPersistenceIntegrationTest`: Testcontainers (`postgres:16-alpine`) integration test verifying Flyway migration, `JSONB` citations persistence, and partial unique index enforcement for `idempotency_key`.
 
 ---
@@ -120,13 +121,12 @@ sequenceDiagram
 | No `READY` chunks found in the workspace | Skips the LLM call and returns a polite grounded response (`modelUsed: "none"`, `citations: []`). |
 | Conversation not found or belongs to another owner | `ResourceNotFoundException` → HTTP `404 Not Found` (`ProblemDetail`). |
 | Missing `GEMINI_API_KEY` or empty Gemini response | `IllegalStateException` → HTTP `502 Bad Gateway` (`Downstream Service Error`). |
-| LLM / downstream outage or slowness | **Phase 2 upgrade:** Wrap AI & search calls with **Resilience4j** (Circuit Breaker + TimeLimiter + Fallback returning top-K snippets). |
+| LLM outage, timeout (> `15s`), or `OPEN` Circuit Breaker | `ResilientAiGateway` (Resilience4j `CircuitBreaker` + `TimeLimiter`) short-circuits and returns a polite fallback answer (`modelUsed: "fallback"`) **together with the top-K `citations`** retrieved from `knowledge-api` so the user can still inspect the relevant excerpts. |
 
 ---
 
 ## 6. Conventions & Evolution Notes
 - **Environment Configuration:** `application.yaml` imports root `.env` automatically via `spring.config.import`. Key variables (see `.env.example`): `CHAT_DB_HOST`, `CHAT_DB_PORT`, `CHAT_DB_NAME`, `CHAT_DB_USER`, `CHAT_DB_PASSWORD`, `KNOWLEDGE_API_BASE_URL`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_CHAT_MODEL`.
-- **Phase 2 & 3 Planned Upgrades:**
-  - Add **Resilience4j** Circuit Breaker + TimeLimiter + graceful fallback when Gemini API is unavailable (Phase 2).
+- **Phase 3 Planned Upgrades:**
   - Add **Redis Versioned Q&A Cache** (`rag:ws:{workspaceId}:ver` + `rag:qa:{workspaceId}:{ver}:{hash}`) and Kafka consumer (`chat-cache-group`) on `document.processed` / `document.deleted` for `O(1)` cache invalidation (Phase 3).
   - Add `OllamaQueryEmbeddingProvider` & `OllamaLlmProvider` for Hybrid AI switching via environment variables (Phase 3).
