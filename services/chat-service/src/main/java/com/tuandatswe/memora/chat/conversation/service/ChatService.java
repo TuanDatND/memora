@@ -2,6 +2,8 @@ package com.tuandatswe.memora.chat.conversation.service;
 
 import com.tuandatswe.memora.chat.ai.RagPromptBuilder;
 import com.tuandatswe.memora.chat.ai.ResilientAiGateway;
+import com.tuandatswe.memora.chat.cache.CachedAnswer;
+import com.tuandatswe.memora.chat.cache.QaCacheService;
 import com.tuandatswe.memora.chat.common.ResourceNotFoundException;
 import com.tuandatswe.memora.chat.config.RagProperties;
 import com.tuandatswe.memora.chat.conversation.dto.AskQuestionRequest;
@@ -39,6 +41,7 @@ public class ChatService {
     private final ResilientAiGateway resilientAiGateway;
     private final KnowledgeSearchClient knowledgeSearchClient;
     private final RagPromptBuilder ragPromptBuilder;
+    private final QaCacheService qaCacheService;
     private final RagProperties ragProperties;
     private final ObjectMapper objectMapper;
 
@@ -115,30 +118,48 @@ public class ChatService {
         String question = request.question().trim();
         messageRepository.save(Message.userMessage(conversationId, question, Instant.now()));
 
-        List<Double> queryVector = resilientAiGateway.embedQuery(question);
-        List<RetrievedChunk> chunks = knowledgeSearchClient.search(
-                conversation.getWorkspaceId(),
-                question,
-                queryVector,
-                ragProperties.topK()
-        );
-
         String answer;
         List<Citation> citations;
         String modelUsed;
+        boolean cacheHit = false;
 
-        if (chunks.isEmpty()) {
-            answer = "Không tìm thấy tài liệu nào phù hợp trong workspace này để trả lời câu hỏi của bạn.";
-            citations = List.of();
-            modelUsed = "none";
+        Optional<CachedAnswer> cached = qaCacheService.get(conversation.getWorkspaceId(), question);
+        if (cached.isPresent()) {
+            CachedAnswer hit = cached.get();
+            answer = hit.answer();
+            citations = hit.citations();
+            modelUsed = hit.modelUsed();
+            cacheHit = true;
         } else {
-            String userPrompt = ragPromptBuilder.buildUserPrompt(question, chunks);
-            ResilientAiGateway.LlmResult llmResult = resilientAiGateway.generateAnswerWithFallback(
-                    ragPromptBuilder.systemPrompt(), userPrompt, chunks
+            List<Double> queryVector = resilientAiGateway.embedQuery(question);
+            List<RetrievedChunk> chunks = knowledgeSearchClient.search(
+                    conversation.getWorkspaceId(),
+                    question,
+                    queryVector,
+                    ragProperties.topK()
             );
-            answer = llmResult.answer();
-            citations = toCitations(chunks);
-            modelUsed = llmResult.modelUsed();
+
+            if (chunks.isEmpty()) {
+                answer = "Không tìm thấy tài liệu nào phù hợp trong workspace này để trả lời câu hỏi của bạn.";
+                citations = List.of();
+                modelUsed = "none";
+            } else {
+                String userPrompt = ragPromptBuilder.buildUserPrompt(question, chunks);
+                ResilientAiGateway.LlmResult llmResult = resilientAiGateway.generateAnswerWithFallback(
+                        ragPromptBuilder.systemPrompt(), userPrompt, chunks
+                );
+                answer = llmResult.answer();
+                citations = toCitations(chunks);
+                modelUsed = llmResult.modelUsed();
+
+                if (!llmResult.fallbackUsed()) {
+                    qaCacheService.put(
+                            conversation.getWorkspaceId(),
+                            question,
+                            new CachedAnswer(answer, citations, modelUsed)
+                    );
+                }
+            }
         }
 
         int latencyMs = (int) ((System.nanoTime() - startNanos) / 1_000_000L);
@@ -163,7 +184,7 @@ public class ChatService {
                 answer,
                 citations,
                 modelUsed,
-                false,
+                cacheHit,
                 latencyMs
         );
     }

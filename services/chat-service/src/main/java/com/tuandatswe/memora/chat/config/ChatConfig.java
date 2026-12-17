@@ -13,7 +13,8 @@ import java.time.Duration;
         KnowledgeApiProperties.class,
         RagProperties.class,
         GeminiProperties.class,
-        ResilienceProperties.class
+        ResilienceProperties.class,
+        CacheProperties.class
 })
 public class ChatConfig {
 
