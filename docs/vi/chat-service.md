@@ -73,11 +73,11 @@ sequenceDiagram
 
 | Package | Class chính | Trách nhiệm |
 |---|---|---|
-| `config` | `ChatConfig`, `KnowledgeApiProperties`, `RagProperties`, `GeminiProperties`, `ResilienceProperties`, `CacheProperties` | Các record `@ConfigurationProperties` top-level và 2 bean `knowledgeRestClient` / `geminiRestClient` có timeout riêng. |
+| `config` | `ChatConfig`, `KnowledgeApiProperties`, `RagProperties`, `GeminiProperties`, `OllamaProperties`, `ResilienceProperties`, `CacheProperties` | Các record `@ConfigurationProperties` top-level và 3 bean `knowledgeRestClient` / `geminiRestClient` / `ollamaRestClient` có timeout riêng. |
 | `common` | `ApiExceptionHandler`, `ResourceNotFoundException` | Chuẩn hóa lỗi HTTP theo RFC 7807 (`404`, `400`, `502 Bad Gateway`). |
 | `retrieval` | `KnowledgeSearchClient`, `RetrievedChunk` | HTTP client đồng bộ gọi endpoint search nội bộ của `knowledge-api`. |
 | `cache` | `QaCacheService`, `CachedAnswer`, `ProcessedEventRepository`, `WorkspaceCacheInvalidationListener` | Versioned Redis Q&A Cache (fail-open khi Redis lỗi) và Kafka consumer Idempotent (`chat-cache-group`) trên `document.processed` (`READY`) & `document.deleted`. |
-| `ai` | `QueryEmbeddingProvider`, `LlmProvider`, `GeminiQueryEmbeddingProvider`, `GeminiLlmProvider`, `ResilientAiGateway`, `RagPromptBuilder` | Interface Port/Adapter cho Gemini `embedContent` (`RETRIEVAL_QUERY`), `generateContent` (`gemini-2.5-flash`), lớp bảo vệ Resilience4j Circuit Breaker + TimeLimiter (trên Virtual Threads Java 25) + Fallback trả kèm trích dẫn, và bộ ghép prompt. |
+| `ai` | `QueryEmbeddingProvider`, `LlmProvider`, `GeminiQueryEmbeddingProvider`, `GeminiLlmProvider`, `OllamaQueryEmbeddingProvider`, `OllamaLlmProvider`, `ResilientAiGateway`, `RagPromptBuilder` | Bộ Port/Adapter Hybrid AI chọn qua `memora.ai.provider` (`gemini` | `ollama`), lớp bảo vệ Resilience4j Circuit Breaker + TimeLimiter (Virtual Threads Java 25) + Fallback trả kèm trích dẫn, và bộ ghép prompt. |
 | `conversation` | `controller/ChatController`, `service/ChatService`, `repository/*`, `entity/Conversation`, `entity/Message`, `entity/MessageRole`, `dto/*` | Lưu hội thoại & tin nhắn (`@ColumnTransformer(write = "?::jsonb")` cho `citations`), kiểm tra idempotency và điều phối RAG kết hợp cache-aside (không cache câu trả lời fallback/rỗng). |
 
 ### 3.4. Kiểm thử tự động
@@ -85,6 +85,7 @@ sequenceDiagram
 - `ResilientAiGatewayTest`: Unit test kiểm tra luồng thành công, Circuit Breaker tự mở mạch (`OPEN`) và short-circuit khi lỗi lặp lại, và `TimeLimiter` kích hoạt fallback khi LLM treo quá thời gian quy định.
 - `QaCacheServiceTest`: Unit test kiểm tra chuẩn hóa câu hỏi, sinh khóa theo phiên bản, ghi TTL, xóa cache `O(1)` bằng `INCR`, và hành vi fail-open khi Redis mất kết nối.
 - `WorkspaceCacheInvalidationListenerTest`: Unit test kiểm tra xóa cache khi nhận `READY` / `document.deleted`, bỏ qua `FAILED`, và bỏ qua `eventId` trùng lặp.
+- `OllamaProvidersTest`: Unit test kiểm tra hợp đồng JSON `/api/embed` & `/api/chat` của Ollama và chuyển đổi `@ConditionalOnProperty` giữa Gemini và Ollama.
 - `ChatPersistenceIntegrationTest`: Integration test với Testcontainers (`postgres:16-alpine`) kiểm chứng Flyway migration, lưu/đọc `citations` kiểu `JSONB` và ràng buộc partial unique index của `idempotency_key`.
 
 ---
@@ -132,6 +133,6 @@ sequenceDiagram
 ---
 
 ## 6. Quy ước & Lưu ý nâng cấp
-- **Cấu hình môi trường:** `application.yaml` tự nạp file `.env` ở root qua `spring.config.import`. Xem các biến mẫu trong `.env.example`: `CHAT_DB_HOST`, `CHAT_DB_PORT`, `CHAT_DB_NAME`, `CHAT_DB_USER`, `CHAT_DB_PASSWORD`, `KNOWLEDGE_API_BASE_URL`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_CHAT_MODEL`.
-- **Kế hoạch nâng cấp tiếp theo trong Phase 3:**
-  - Bổ sung `OllamaQueryEmbeddingProvider` & `OllamaLlmProvider` cho mô hình Hybrid AI chuyển đổi qua biến môi trường (Phase 3.2).
+- **Cấu hình môi trường:** `application.yaml` tự nạp file `.env` ở root qua `spring.config.import`. Xem các biến mẫu trong `.env.example`: `CHAT_DB_*`, `KNOWLEDGE_API_BASE_URL`, `MEMORA_AI_PROVIDER` (`gemini` | `ollama`), `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_CHAT_MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_EMBEDDING_MODEL`, `OLLAMA_CHAT_MODEL`.
+- **Kế hoạch nâng cấp Phase 4:**
+  - Gắn Micrometer custom metrics (`rag_qa_cache_requests_total`, `rag_llm_request_duration_seconds`) và OpenTelemetry tracing.

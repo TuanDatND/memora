@@ -3,7 +3,7 @@
 # Document Processor (`services/document-processor`)
 
 > **Summary:** Pure background Kafka worker that downloads uploaded files from MinIO, parses text page-by-page, chunks content with overlap, generates 768-dimensional embeddings via Gemini, and persists vectors into `pgvector`.  
-> **Scope:** `services/document-processor` (`com.tuandatswe.memora.processor`) · **Phase:** `Phase 1–2`
+> **Scope:** `services/document-processor` (`com.tuandatswe.memora.processor`) · **Phase:** `Phase 1–3`
 
 ---
 
@@ -53,11 +53,11 @@ flowchart LR
 
 | Package | Key Classes | Responsibility |
 |---|---|---|
-| `config` | `ProcessorConfig`, `MinioProperties`, `ChunkingProperties`, `GeminiProperties` | Top-level `@ConfigurationProperties` records, `MinioClient` bean, and `geminiRestClient` bean. |
+| `config` | `ProcessorConfig`, `MinioProperties`, `ChunkingProperties`, `GeminiProperties`, `OllamaProperties` | Top-level `@ConfigurationProperties` records, `MinioClient` bean, and cloned `geminiRestClient` / `ollamaRestClient` beans. |
 | `storage` | `MinioDownloadService` | Downloads raw file bytes and removes objects (`removeObject`) from MinIO using `storageKey` (Claim Check pattern). |
 | `parsing` | `DocumentParser`, `PageContent` | Extracts PDF text page-by-page (1-based `pageNumber`) via Apache PDFBox 3 (`Loader.loadPDF`); reads `.md`/`.txt` as UTF-8 (`pageNumber = null`). |
 | `chunking` | `TextChunker`, `TextChunk` | Normalizes whitespace and splits pages into overlapping chunks (`chunkSizeChars = 1800`, `overlapChars = 270`), preferring `\n\n`, `\n`, then space boundaries. |
-| `embedding` | `EmbeddingProvider`, `GeminiEmbeddingProvider` | Calls `/v1beta/models/{model}:batchEmbedContents` in batches (`batchSize = 50`) with `taskType = RETRIEVAL_DOCUMENT` and `outputDimensionality = 768`. |
+| `embedding` | `EmbeddingProvider`, `GeminiEmbeddingProvider`, `OllamaEmbeddingProvider` | Hybrid AI adapters selected via `memora.ai.provider` (`gemini` default or `ollama`). Gemini calls `batchEmbedContents` (768d); Ollama calls `/api/embed` (`nomic-embed-text`, 768d). |
 | `indexing` | `DocumentUploadedListener`, `DocumentIndexingService`, `DocumentDeletedListener`, `DocumentDeletionService`, `DocumentChunkRepository`, `NonRetryableIndexingException` | Consumes `document.uploaded` and `document.deleted` with `@RetryableTopic` + `@DltHandler`, manages vector batch inserts and async chunk + MinIO cleanup, and publishes `document.processed`. |
 
 ### 3.3. Automated Tests
@@ -66,6 +66,7 @@ flowchart LR
 - `DocumentIndexingServiceTest`: Unit tests verifying non-retryable classification (corrupt PDF, empty text), transient error propagation for Kafka retry, `READY` event publishing, and `FAILED` error truncation.
 - `DocumentUploadedListenerTest`: Unit tests verifying `@RetryableTopic` exclusions (`.dlt` suffix, `NonRetryableIndexingException`, `JacksonException`) and `@DltHandler` failure publishing & malformed-JSON safety.
 - `DocumentDeletionServiceTest`: Unit tests verifying chunks are deleted in DB before removing the MinIO object, and blank `storageKey` handling.
+- `OllamaEmbeddingProviderTest`: Unit tests verifying Ollama `/api/embed` batch JSON mapping and `@ConditionalOnProperty(name = "memora.ai.provider", havingValue = "ollama")`.
 - `DocumentChunkRepositoryIntegrationTest`: Testcontainers (`pgvector/pgvector:pg16`) integration test verifying vector batch inserts and `ON CONFLICT (document_id, document_version, chunk_index) DO NOTHING` idempotency.
 
 ---
@@ -122,6 +123,6 @@ flowchart LR
 ---
 
 ## 6. Conventions & Evolution Notes
-- **Environment Configuration:** `application.yaml` imports root `.env` automatically via `spring.config.import`. Key variables (see `.env.example`): `KNOWLEDGE_DB_*`, `KAFKA_BOOTSTRAP_SERVERS`, `MINIO_*`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`.
-- **Phase 3 Planned Upgrades:**
-  - Implement `OllamaEmbeddingProvider` alongside `GeminiEmbeddingProvider` (Phase 3 Hybrid AI).
+- **Environment Configuration:** `application.yaml` imports root `.env` automatically via `spring.config.import`. Key variables (see `.env.example`): `KNOWLEDGE_DB_*`, `KAFKA_BOOTSTRAP_SERVERS`, `MINIO_*`, `MEMORA_AI_PROVIDER` (`gemini` | `ollama`), `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_EMBEDDING_MODEL`.
+- **Phase 4 Planned Upgrades:**
+  - Add Micrometer custom metrics (`rag_documents_processed_total`, `rag_indexing_duration_seconds`), OpenTelemetry tracing, and Kubernetes HPA deployment.

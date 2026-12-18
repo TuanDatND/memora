@@ -32,12 +32,17 @@ memora:
     overlap-chars: 270
 
   ai:
+    provider: ${MEMORA_AI_PROVIDER:gemini}
     gemini:
       api-key: ${GEMINI_API_KEY:}
       base-url: https://generativelanguage.googleapis.com
       embedding-model: ${GEMINI_EMBEDDING_MODEL:gemini-embedding-001}
       embedding-dimensions: 768
       batch-size: 50
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+      embedding-model: ${OLLAMA_EMBEDDING_MODEL:nomic-embed-text}
+      batch-size: 32
 
   kafka:
     retry:

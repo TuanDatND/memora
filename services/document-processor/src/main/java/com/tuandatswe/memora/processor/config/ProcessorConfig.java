@@ -10,7 +10,8 @@ import org.springframework.web.client.RestClient;
 @EnableConfigurationProperties({
         MinioProperties.class,
         ChunkingProperties.class,
-        GeminiProperties.class
+        GeminiProperties.class,
+        OllamaProperties.class
 })
 public class ProcessorConfig {
 
@@ -27,7 +28,17 @@ public class ProcessorConfig {
             RestClient.Builder builder,
             GeminiProperties properties
     ) {
-        return builder
+        return builder.clone()
+                .baseUrl(properties.baseUrl())
+                .build();
+    }
+
+    @Bean
+    public RestClient ollamaRestClient(
+            RestClient.Builder builder,
+            OllamaProperties properties
+    ) {
+        return builder.clone()
                 .baseUrl(properties.baseUrl())
                 .build();
     }
