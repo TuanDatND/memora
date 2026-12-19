@@ -13,7 +13,9 @@ import java.time.Duration;
         KnowledgeApiProperties.class,
         RagProperties.class,
         GeminiProperties.class,
-        ResilienceProperties.class
+        OllamaProperties.class,
+        ResilienceProperties.class,
+        CacheProperties.class
 })
 public class ChatConfig {
 
@@ -40,6 +42,21 @@ public class ChatConfig {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(5));
         factory.setReadTimeout(Duration.ofSeconds(30));
+
+        return builder.clone()
+                .baseUrl(properties.baseUrl())
+                .requestFactory(factory)
+                .build();
+    }
+
+    @Bean
+    public RestClient ollamaRestClient(
+            RestClient.Builder builder,
+            OllamaProperties properties
+    ) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(5));
+        factory.setReadTimeout(Duration.ofSeconds(60));
 
         return builder.clone()
                 .baseUrl(properties.baseUrl())

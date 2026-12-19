@@ -2,6 +2,7 @@ package com.tuandatswe.memora.chat.ai;
 
 import com.tuandatswe.memora.chat.config.GeminiProperties;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -10,6 +11,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 @Component
+@ConditionalOnProperty(name = "memora.ai.provider", havingValue = "gemini", matchIfMissing = true)
 public class GeminiLlmProvider implements LlmProvider {
 
     private final RestClient geminiRestClient;

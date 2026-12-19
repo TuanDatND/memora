@@ -1,7 +1,8 @@
 package com.tuandatswe.memora.processor.embedding;
 
 import com.tuandatswe.memora.processor.config.GeminiProperties;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -10,11 +11,19 @@ import java.util.ArrayList;
 import java.util.List;
 
 @Component
-@RequiredArgsConstructor
+@ConditionalOnProperty(name = "memora.ai.provider", havingValue = "gemini", matchIfMissing = true)
 public class GeminiEmbeddingProvider implements EmbeddingProvider {
 
     private final RestClient geminiRestClient;
     private final GeminiProperties properties;
+
+    public GeminiEmbeddingProvider(
+            @Qualifier("geminiRestClient") RestClient geminiRestClient,
+            GeminiProperties properties
+    ) {
+        this.geminiRestClient = geminiRestClient;
+        this.properties = properties;
+    }
 
     @Override
     public String modelName() {

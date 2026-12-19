@@ -3,7 +3,7 @@
 # Document Processor (`services/document-processor`)
 
 > **Tóm tắt:** Pure Kafka Worker chạy nền tải file từ MinIO, trích xuất văn bản theo từng trang, cắt chunk có overlap, gọi Gemini Embedding tạo vector 768 chiều và lưu vào `pgvector`.  
-> **Phạm vi:** `services/document-processor` (`com.tuandatswe.memora.processor`) · **Phase:** `Phase 1–2`
+> **Phạm vi:** `services/document-processor` (`com.tuandatswe.memora.processor`) · **Phase:** `Phase 1–3`
 
 ---
 
@@ -53,11 +53,11 @@ flowchart LR
 
 | Package | Class chính | Trách nhiệm |
 |---|---|---|
-| `config` | `ProcessorConfig`, `MinioProperties`, `ChunkingProperties`, `GeminiProperties` | Các record `@ConfigurationProperties` top-level, bean `MinioClient` và `geminiRestClient`. |
+| `config` | `ProcessorConfig`, `MinioProperties`, `ChunkingProperties`, `GeminiProperties`, `OllamaProperties` | Các record `@ConfigurationProperties` top-level, bean `MinioClient`, và 2 bean `geminiRestClient` / `ollamaRestClient`. |
 | `storage` | `MinioDownloadService` | Tải mảng `byte[]` file gốc và xóa object (`removeObject`) khỏi MinIO theo `storageKey` (Claim Check pattern). |
 | `parsing` | `DocumentParser`, `PageContent` | Trích xuất PDF theo từng trang (`pageNumber` từ 1) bằng Apache PDFBox 3 (`Loader.loadPDF`); đọc `.md`/`.txt` dạng UTF-8 (`pageNumber = null`). |
 | `chunking` | `TextChunker`, `TextChunk` | Chuẩn hóa khoảng trắng và chia đoạn có gối đầu (`chunkSizeChars = 1800`, `overlapChars = 270`), ưu tiên ngắt ở `\n\n`, `\n`, rồi dấu cách. |
-| `embedding` | `EmbeddingProvider`, `GeminiEmbeddingProvider` | Gọi `/v1beta/models/{model}:batchEmbedContents` theo lô (`batchSize = 50`) với `taskType = RETRIEVAL_DOCUMENT` và `outputDimensionality = 768`. |
+| `embedding` | `EmbeddingProvider`, `GeminiEmbeddingProvider`, `OllamaEmbeddingProvider` | Bộ adapter Hybrid AI chọn qua `memora.ai.provider` (`gemini` mặc định hoặc `ollama`). Gemini gọi `batchEmbedContents` (768d); Ollama gọi `/api/embed` (`nomic-embed-text`, 768d). |
 | `indexing` | `DocumentUploadedListener`, `DocumentIndexingService`, `DocumentDeletedListener`, `DocumentDeletionService`, `DocumentChunkRepository`, `NonRetryableIndexingException` | Đón `document.uploaded` & `document.deleted` với `@RetryableTopic` + `@DltHandler`, quản lý ghi vector hàng loạt, dọn chunks + file MinIO bất đồng bộ và bắn `document.processed`. |
 
 ### 3.3. Kiểm thử tự động
@@ -66,6 +66,7 @@ flowchart LR
 - `DocumentIndexingServiceTest`: Unit test kiểm tra phân loại lỗi `NonRetryableIndexingException` (PDF hỏng, rỗng text), lan truyền lỗi tạm thời cho Kafka retry, bắn `READY` và cắt gọn lỗi `FAILED`.
 - `DocumentUploadedListenerTest`: Unit test kiểm tra cấu hình `@RetryableTopic` (hậu tố `.dlt`, loại trừ `NonRetryableIndexingException` & `JacksonException`) và xử lý `@DltHandler` an toàn với JSON hỏng.
 - `DocumentDeletionServiceTest`: Unit test kiểm tra thứ tự xóa chunks DB trước rồi mới xóa file trên MinIO và xử lý `storageKey` rỗng.
+- `OllamaEmbeddingProviderTest`: Unit test kiểm tra hợp đồng JSON `/api/embed` của Ollama và `@ConditionalOnProperty(name = "memora.ai.provider", havingValue = "ollama")`.
 - `DocumentChunkRepositoryIntegrationTest`: Integration test với Testcontainers (`pgvector/pgvector:pg16`) kiểm chứng batch insert vector và tính Idempotent của `ON CONFLICT (document_id, document_version, chunk_index) DO NOTHING`.
 
 ---
@@ -122,6 +123,6 @@ flowchart LR
 ---
 
 ## 6. Quy ước & Lưu ý nâng cấp
-- **Cấu hình môi trường:** `application.yaml` tự nạp file `.env` ở root qua `spring.config.import`. Xem các biến mẫu trong `.env.example`: `KNOWLEDGE_DB_*`, `KAFKA_BOOTSTRAP_SERVERS`, `MINIO_*`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`.
-- **Kế hoạch nâng cấp Phase 3:**
-  - Bổ sung `OllamaEmbeddingProvider` song song `GeminiEmbeddingProvider` (Phase 3 Hybrid AI).
+- **Cấu hình môi trường:** `application.yaml` tự nạp file `.env` ở root qua `spring.config.import`. Xem các biến mẫu trong `.env.example`: `KNOWLEDGE_DB_*`, `KAFKA_BOOTSTRAP_SERVERS`, `MINIO_*`, `MEMORA_AI_PROVIDER` (`gemini` | `ollama`), `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_EMBEDDING_MODEL`.
+- **Kế hoạch nâng cấp Phase 4:**
+  - Gắn Micrometer custom metrics (`rag_documents_processed_total`, `rag_indexing_duration_seconds`), OpenTelemetry tracing và Kubernetes HPA.

@@ -3,7 +3,7 @@
 # Chat Service (`services/chat-service`)
 
 > **Summary:** RAG Q&A microservice managing per-workspace conversations, grounded LLM answer generation with inline citations, and persistent message history in an isolated `Chat DB`.  
-> **Scope:** `services/chat-service` (`com.tuandatswe.memora.chat`, port `8082`) · **Phase:** `Phase 1–2`
+> **Scope:** `services/chat-service` (`com.tuandatswe.memora.chat`, port `8082`) · **Phase:** `Phase 1–3`
 
 ---
 
@@ -59,26 +59,33 @@ sequenceDiagram
 | `POST` | `/api/v1/conversations/{conversationId}/messages` | `200` | `ChatController` | Ask a RAG question (supports optional `X-Idempotency-Key` header to prevent duplicate LLM calls). |
 | `GET` | `/api/v1/conversations/{conversationId}/messages` | `200` | `ChatController` | Retrieve full message history and citations ordered chronologically. |
 
-### 3.2. Database Schema (`V1__init_chat_schema.sql`)
+### 3.2. Database Schema (`V1__init_chat_schema.sql`, `V2__add_processed_events.sql`) & Redis Keys
 
-| Table | Key Columns & Constraints | Indexes |
+| Store / Table | Key Columns / Pattern | Indexes / TTL |
 |---|---|---|
 | `conversations` | `id UUID PK`, `workspace_id UUID`, `owner_id UUID`, `title VARCHAR(200)`, `created_at`, `updated_at` | `idx_conversations_workspace_owner (workspace_id, owner_id)` |
 | `messages` | `id UUID PK`, `conversation_id FK ON DELETE CASCADE`, `role CHECK ('USER', 'ASSISTANT')`, `content TEXT`, `citations JSONB`, `model_used`, `latency_ms`, `idempotency_key` | `idx_messages_conversation_created (conversation_id, created_at)`, `uq_messages_conv_idempotency` (partial unique `WHERE idempotency_key IS NOT NULL`) |
+| `processed_events` | `event_id UUID PK`, `processed_at TIMESTAMPTZ` | Primary key (`ON CONFLICT DO NOTHING` for idempotent Kafka consumption) |
+| Redis `rag:ws:{workspaceId}:ver` | Monotonically increasing integer version (`INCR`) | Invalidates all workspace Q&A keys in `O(1)` without `KEYS *` |
+| Redis `rag:qa:{workspaceId}:{ver}:{sha256}` | JSON `CachedAnswer` (`answer`, `citations`, `modelUsed`) | TTL `10 minutes` (`memora.cache.ttl-minutes`) |
 
 ### 3.3. Package & Class Structure (`com.tuandatswe.memora.chat`)
 
 | Package | Key Classes | Responsibility |
 |---|---|---|
-| `config` | `ChatConfig`, `KnowledgeApiProperties`, `RagProperties`, `GeminiProperties`, `ResilienceProperties` | Top-level `@ConfigurationProperties` records and dedicated `knowledgeRestClient` / `geminiRestClient` beans with explicit timeouts. |
+| `config` | `ChatConfig`, `KnowledgeApiProperties`, `RagProperties`, `GeminiProperties`, `OllamaProperties`, `ResilienceProperties`, `CacheProperties` | Top-level `@ConfigurationProperties` records and dedicated `knowledgeRestClient` / `geminiRestClient` / `ollamaRestClient` beans with explicit timeouts. |
 | `common` | `ApiExceptionHandler`, `ResourceNotFoundException` | Centralized RFC 7807 `ProblemDetail` error mapping (`404`, `400`, `502 Bad Gateway`). |
 | `retrieval` | `KnowledgeSearchClient`, `RetrievedChunk` | Synchronous HTTP client calling `knowledge-api`'s internal search endpoint. |
-| `ai` | `QueryEmbeddingProvider`, `LlmProvider`, `GeminiQueryEmbeddingProvider`, `GeminiLlmProvider`, `ResilientAiGateway`, `RagPromptBuilder` | Port/Adapter interfaces for Gemini `embedContent` (`RETRIEVAL_QUERY`) and `generateContent` (`gemini-2.5-flash`), Resilience4j Circuit Breaker + TimeLimiter + graceful fallback gateway (backed by Java 25 Virtual Threads), and grounded prompt builder. |
-| `conversation` | `controller/ChatController`, `service/ChatService`, `repository/*`, `entity/Conversation`, `entity/Message`, `entity/MessageRole`, `dto/*` | Conversation & message persistence (`@ColumnTransformer(write = "?::jsonb")` for citations), idempotency lookup, and RAG orchestration. |
+| `cache` | `QaCacheService`, `CachedAnswer`, `ProcessedEventRepository`, `WorkspaceCacheInvalidationListener` | Versioned Redis Q&A cache (fail-open on Redis errors) and idempotent Kafka consumer (`chat-cache-group`) on `document.processed` (`READY`) & `document.deleted`. |
+| `ai` | `QueryEmbeddingProvider`, `LlmProvider`, `GeminiQueryEmbeddingProvider`, `GeminiLlmProvider`, `OllamaQueryEmbeddingProvider`, `OllamaLlmProvider`, `ResilientAiGateway`, `RagPromptBuilder` | Hybrid AI Port/Adapter implementations selected via `memora.ai.provider` (`gemini` | `ollama`), Resilience4j Circuit Breaker + TimeLimiter + graceful fallback gateway (Java 25 Virtual Threads), and grounded prompt builder. |
+| `conversation` | `controller/ChatController`, `service/ChatService`, `repository/*`, `entity/Conversation`, `entity/Message`, `entity/MessageRole`, `dto/*` | Conversation & message persistence (`@ColumnTransformer(write = "?::jsonb")` for citations), idempotency lookup, cache-aside RAG orchestration (never caches fallback/empty answers). |
 
 ### 3.4. Automated Tests
 - `RagPromptBuilderTest`: Unit tests verifying numbered source formatting (`[1] (file: ..., page ...)`), handling of `null` page numbers for `.md`/`.txt`, and system prompt grounding rules.
 - `ResilientAiGatewayTest`: Unit tests verifying happy-path LLM generation, Circuit Breaker transitioning to `OPEN` and short-circuiting after repeated failures, and `TimeLimiter` timeout fallback returning retrieved source references.
+- `QaCacheServiceTest`: Unit tests verifying question normalization, versioned key generation, TTL writes, `O(1)` `INCR` invalidation, and fail-open behavior when Redis is unavailable.
+- `WorkspaceCacheInvalidationListenerTest`: Unit tests verifying `READY` / `document.deleted` cache invalidation, ignoring `FAILED` events, and skipping duplicate `eventId` deliveries.
+- `OllamaProvidersTest`: Unit tests verifying Ollama `/api/embed` & `/api/chat` JSON contracts and `@ConditionalOnProperty` switching between Gemini and Ollama.
 - `ChatPersistenceIntegrationTest`: Testcontainers (`postgres:16-alpine`) integration test verifying Flyway migration, `JSONB` citations persistence, and partial unique index enforcement for `idempotency_key`.
 
 ---
@@ -126,7 +133,6 @@ sequenceDiagram
 ---
 
 ## 6. Conventions & Evolution Notes
-- **Environment Configuration:** `application.yaml` imports root `.env` automatically via `spring.config.import`. Key variables (see `.env.example`): `CHAT_DB_HOST`, `CHAT_DB_PORT`, `CHAT_DB_NAME`, `CHAT_DB_USER`, `CHAT_DB_PASSWORD`, `KNOWLEDGE_API_BASE_URL`, `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_CHAT_MODEL`.
-- **Phase 3 Planned Upgrades:**
-  - Add **Redis Versioned Q&A Cache** (`rag:ws:{workspaceId}:ver` + `rag:qa:{workspaceId}:{ver}:{hash}`) and Kafka consumer (`chat-cache-group`) on `document.processed` / `document.deleted` for `O(1)` cache invalidation (Phase 3).
-  - Add `OllamaQueryEmbeddingProvider` & `OllamaLlmProvider` for Hybrid AI switching via environment variables (Phase 3).
+- **Environment Configuration:** `application.yaml` imports root `.env` automatically via `spring.config.import`. Key variables (see `.env.example`): `CHAT_DB_*`, `KNOWLEDGE_API_BASE_URL`, `MEMORA_AI_PROVIDER` (`gemini` | `ollama`), `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_CHAT_MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_EMBEDDING_MODEL`, `OLLAMA_CHAT_MODEL`.
+- **Phase 4 Planned Upgrades:**
+  - Add Micrometer custom metrics (`rag_qa_cache_requests_total`, `rag_llm_request_duration_seconds`) and OpenTelemetry tracing.
