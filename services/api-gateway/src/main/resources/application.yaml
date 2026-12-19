@@ -1,0 +1,33 @@
+spring:
+  application:
+    name: api-gateway
+  config:
+    import: optional:file:.env[.properties],optional:file:../../.env[.properties]
+  threads:
+    virtual:
+      enabled: true
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8180/realms/memora/protocol/openid-connect/certs}
+
+server:
+  port: 8080
+
+memora:
+  gateway:
+    knowledge-api-url: ${KNOWLEDGE_API_BASE_URL:http://localhost:8081}
+    chat-service-url: ${CHAT_SERVICE_BASE_URL:http://localhost:8082}
+    auth:
+      enabled: ${GATEWAY_AUTH_ENABLED:false}
+      dev-owner-id: 00000000-0000-0000-0000-000000000001
+    rate-limit:
+      enabled: true
+      requests-per-minute: ${GATEWAY_RATE_LIMIT_RPM:60}
