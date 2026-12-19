@@ -5,6 +5,8 @@ import com.tuandatswe.memora.knowledge.search.dto.ChunkMatch;
 import com.tuandatswe.memora.knowledge.search.dto.InternalSearchRequest;
 import com.tuandatswe.memora.knowledge.search.dto.InternalSearchResponse;
 import com.tuandatswe.memora.knowledge.search.repository.VectorSearchRepository;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +25,7 @@ public class SearchService {
 
     private final VectorSearchRepository vectorSearchRepository;
     private final RrfRankMerger rrfRankMerger;
+    private final MeterRegistry meterRegistry;
 
     @Transactional(readOnly = true)
     public InternalSearchResponse search(UUID workspaceId, InternalSearchRequest request) {
@@ -33,20 +36,27 @@ public class SearchService {
             );
         }
 
-        int topK = request.topK() == null
-                ? DEFAULT_TOP_K
-                : Math.min(Math.max(request.topK(), 1), MAX_TOP_K);
-        int candidateLimit = Math.max(MIN_CANDIDATE_POOL, topK * 4);
+        Timer.Sample sample = Timer.start(meterRegistry);
+        try {
+            int topK = request.topK() == null
+                    ? DEFAULT_TOP_K
+                    : Math.min(Math.max(request.topK(), 1), MAX_TOP_K);
+            int candidateLimit = Math.max(MIN_CANDIDATE_POOL, topK * 4);
 
-        String vectorLiteral = toPgVectorLiteral(request.queryEmbedding());
-        List<ChunkMatch> vectorMatches = vectorSearchRepository.searchByVector(workspaceId, vectorLiteral, candidateLimit);
+            String vectorLiteral = toPgVectorLiteral(request.queryEmbedding());
+            List<ChunkMatch> vectorMatches = vectorSearchRepository.searchByVector(workspaceId, vectorLiteral, candidateLimit);
 
-        List<ChunkMatch> ftsMatches = (request.queryText() != null && !request.queryText().isBlank())
-                ? vectorSearchRepository.searchByFullText(workspaceId, request.queryText().trim(), candidateLimit)
-                : List.of();
+            List<ChunkMatch> ftsMatches = (request.queryText() != null && !request.queryText().isBlank())
+                    ? vectorSearchRepository.searchByFullText(workspaceId, request.queryText().trim(), candidateLimit)
+                    : List.of();
 
-        List<ChunkMatch> fused = rrfRankMerger.merge(vectorMatches, ftsMatches, topK);
-        return new InternalSearchResponse(fused);
+            List<ChunkMatch> fused = rrfRankMerger.merge(vectorMatches, ftsMatches, topK);
+            return new InternalSearchResponse(fused);
+        } finally {
+            sample.stop(Timer.builder("rag.retrieval.duration")
+                    .description("Duration of hybrid vector + full-text retrieval")
+                    .register(meterRegistry));
+        }
     }
 
     private String toPgVectorLiteral(List<Double> vector) {

@@ -10,6 +10,9 @@ import com.tuandatswe.memora.processor.embedding.EmbeddingProvider;
 import com.tuandatswe.memora.processor.parsing.DocumentParser;
 import com.tuandatswe.memora.processor.parsing.PageContent;
 import com.tuandatswe.memora.processor.storage.MinioDownloadService;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -30,45 +33,53 @@ public class DocumentIndexingService {
     private final DocumentChunkRepository chunkRepository;
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final ObjectMapper objectMapper;
+    private final MeterRegistry meterRegistry;
 
     public void process(DocumentUploadedPayload payload) {
         log.info("Start indexing documentId={} fileName={}", payload.documentId(), payload.fileName());
-
-        chunkRepository.markDocumentIndexing(payload.documentId());
-
-        byte[] fileBytes = minioDownloadService.download(payload.storageKey());
-
-        List<PageContent> pages;
+        Timer.Sample sample = Timer.start(meterRegistry);
         try {
-            pages = documentParser.parse(fileBytes, payload.fileName(), payload.contentType());
-        } catch (IllegalArgumentException ex) {
-            throw new NonRetryableIndexingException(ex.getMessage(), ex);
+            chunkRepository.markDocumentIndexing(payload.documentId());
+
+            byte[] fileBytes = minioDownloadService.download(payload.storageKey());
+
+            List<PageContent> pages;
+            try {
+                pages = documentParser.parse(fileBytes, payload.fileName(), payload.contentType());
+            } catch (IllegalArgumentException ex) {
+                throw new NonRetryableIndexingException(ex.getMessage(), ex);
+            }
+
+            List<TextChunk> chunks = textChunker.chunk(pages);
+            if (chunks.isEmpty()) {
+                throw new NonRetryableIndexingException("No extractable text found in document");
+            }
+
+            List<String> texts = chunks.stream().map(TextChunk::content).toList();
+            List<float[]> vectors = embeddingProvider.embedDocuments(texts);
+
+            chunkRepository.saveAllChunks(
+                    payload.workspaceId(),
+                    payload.documentId(),
+                    payload.documentVersion(),
+                    chunks,
+                    vectors
+            );
+
+            publishProcessed(DocumentProcessedPayload.ready(
+                    payload.documentId(),
+                    payload.workspaceId(),
+                    payload.documentVersion(),
+                    chunks.size(),
+                    embeddingProvider.modelName()
+            ));
+            incrementProcessedCounter(DocumentProcessedPayload.STATUS_READY);
+            log.info("Finished indexing documentId={} ({} chunks)", payload.documentId(), chunks.size());
+        } finally {
+            sample.stop(Timer.builder("rag.indexing.duration")
+                    .description("Duration of document parsing, chunking, embedding, and vector persistence")
+                    .register(meterRegistry));
         }
-
-        List<TextChunk> chunks = textChunker.chunk(pages);
-        if (chunks.isEmpty()) {
-            throw new NonRetryableIndexingException("No extractable text found in document");
-        }
-
-        List<String> texts = chunks.stream().map(TextChunk::content).toList();
-        List<float[]> vectors = embeddingProvider.embedDocuments(texts);
-
-        chunkRepository.saveAllChunks(
-                payload.workspaceId(),
-                payload.documentId(),
-                payload.documentVersion(),
-                chunks,
-                vectors
-        );
-
-        publishProcessed(DocumentProcessedPayload.ready(
-                payload.documentId(),
-                payload.workspaceId(),
-                payload.documentVersion(),
-                chunks.size(),
-                embeddingProvider.modelName()
-        ));
-        log.info("Finished indexing documentId={} ({} chunks)", payload.documentId(), chunks.size());
     }
 
     public void publishFailed(DocumentUploadedPayload payload, String errorMessage) {
@@ -78,6 +89,15 @@ public class DocumentIndexingService {
                 payload.documentVersion(),
                 truncateError(errorMessage)
         ));
+        incrementProcessedCounter(DocumentProcessedPayload.STATUS_FAILED);
+    }
+
+    private void incrementProcessedCounter(String status) {
+        Counter.builder("rag.documents.processed")
+                .description("Total documents processed by status")
+                .tag("status", status)
+                .register(meterRegistry)
+                .increment();
     }
 
     private void publishProcessed(DocumentProcessedPayload payload) {
