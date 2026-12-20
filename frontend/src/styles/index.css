@@ -1,0 +1,85 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  /* Memora Brand Tokens */
+  --memora-bg: #EEF0F2;
+  --memora-ink: #0F1115;
+  --memora-body: #2A2E35;
+  --memora-muted: #8B9098;
+  --memora-code: #7A7F88;
+  --memora-comment: #B3B8BF;
+  --memora-line: #D5D9DE;
+  --memora-hot: #FF5A1F;
+  --memora-hot-soft: #FFE1D3;
+
+  /* shadcn/ui Semantic Tokens */
+  --background: #EEF0F2;
+  --foreground: #0F1115;
+  --card: #FFFFFF;
+  --card-foreground: #0F1115;
+  --popover: #FFFFFF;
+  --popover-foreground: #0F1115;
+  --primary: #FF5A1F;
+  --primary-foreground: #FFFFFF;
+  --secondary: #E3E6EA;
+  --secondary-foreground: #0F1115;
+  --muted: #E3E6EA;
+  --muted-foreground: #686E78;
+  --accent: #FFE1D3;
+  --accent-foreground: #C73E0D;
+  --destructive: #DC2626;
+  --destructive-foreground: #FFFFFF;
+  --border: #D5D9DE;
+  --input: #C4C9CF;
+  --ring: #FF5A1F;
+  --radius: 0.625rem;
+}
+
+@theme inline {
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-serif: "Newsreader", Georgia, serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    overflow-x: hidden;
+  }
+}
