@@ -2,6 +2,7 @@ package com.tuandatswe.memora.gateway.ratelimit;
 
 import com.tuandatswe.memora.gateway.config.GatewayProperties;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
@@ -30,6 +31,7 @@ public class RedisRateLimiterService {
     private final GatewayProperties properties;
     private final Clock clock;
 
+    @Autowired
     public RedisRateLimiterService(StringRedisTemplate redisTemplate, GatewayProperties properties) {
         this(redisTemplate, properties, Clock.systemUTC());
     }

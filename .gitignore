@@ -39,3 +39,6 @@ out/
 
 private/*
 learn/
+
+/node_modules
+/dist
