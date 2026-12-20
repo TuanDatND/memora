@@ -10,6 +10,7 @@ import com.tuandatswe.memora.processor.embedding.EmbeddingProvider;
 import com.tuandatswe.memora.processor.parsing.DocumentParser;
 import com.tuandatswe.memora.processor.parsing.PageContent;
 import com.tuandatswe.memora.processor.storage.MinioDownloadService;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -49,11 +50,13 @@ class DocumentIndexingServiceTest {
     private KafkaTemplate<String, String> kafkaTemplate;
 
     private ObjectMapper objectMapper;
+    private SimpleMeterRegistry meterRegistry;
     private DocumentIndexingService service;
 
     @BeforeEach
     void setUp() {
         objectMapper = new ObjectMapper();
+        meterRegistry = new SimpleMeterRegistry();
         service = new DocumentIndexingService(
                 minioDownloadService,
                 documentParser,
@@ -61,7 +64,8 @@ class DocumentIndexingServiceTest {
                 embeddingProvider,
                 chunkRepository,
                 kafkaTemplate,
-                objectMapper
+                objectMapper,
+                meterRegistry
         );
     }
 
@@ -148,6 +152,8 @@ class DocumentIndexingServiceTest {
         assertThat(envelope.payload().status()).isEqualTo(DocumentProcessedPayload.STATUS_READY);
         assertThat(envelope.payload().chunkCount()).isEqualTo(1);
         assertThat(envelope.payload().embeddingModel()).isEqualTo("gemini-embedding-001");
+        assertThat(meterRegistry.counter("rag.documents.processed", "status", "READY").count()).isEqualTo(1.0);
+        assertThat(meterRegistry.timer("rag.indexing.duration").count()).isEqualTo(1L);
     }
 
     @Test
@@ -166,6 +172,7 @@ class DocumentIndexingServiceTest {
         );
         assertThat(envelope.payload().status()).isEqualTo(DocumentProcessedPayload.STATUS_FAILED);
         assertThat(envelope.payload().errorMessage()).hasSize(500);
+        assertThat(meterRegistry.counter("rag.documents.processed", "status", "FAILED").count()).isEqualTo(1.0);
     }
 
     private DocumentUploadedPayload samplePayload() {

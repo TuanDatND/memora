@@ -1,0 +1,14 @@
+.git
+.gitignore
+.gradle
+.idea
+.vscode
+.env
+.agents
+private
+docs
+learn
+build
+**/build
+*.iml
+*.log

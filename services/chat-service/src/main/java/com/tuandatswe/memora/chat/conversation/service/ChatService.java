@@ -18,6 +18,8 @@ import com.tuandatswe.memora.chat.conversation.repository.ConversationRepository
 import com.tuandatswe.memora.chat.conversation.repository.MessageRepository;
 import com.tuandatswe.memora.chat.retrieval.KnowledgeSearchClient;
 import com.tuandatswe.memora.chat.retrieval.RetrievedChunk;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,6 +46,7 @@ public class ChatService {
     private final QaCacheService qaCacheService;
     private final RagProperties ragProperties;
     private final ObjectMapper objectMapper;
+    private final MeterRegistry meterRegistry;
 
     @Transactional
     public ConversationResponse createConversation(
@@ -125,12 +128,14 @@ public class ChatService {
 
         Optional<CachedAnswer> cached = qaCacheService.get(conversation.getWorkspaceId(), question);
         if (cached.isPresent()) {
+            recordCacheMetric("hit");
             CachedAnswer hit = cached.get();
             answer = hit.answer();
             citations = hit.citations();
             modelUsed = hit.modelUsed();
             cacheHit = true;
         } else {
+            recordCacheMetric("miss");
             List<Double> queryVector = resilientAiGateway.embedQuery(question);
             List<RetrievedChunk> chunks = knowledgeSearchClient.search(
                     conversation.getWorkspaceId(),
@@ -225,5 +230,13 @@ public class ChatService {
             return List.of();
         }
         return objectMapper.readValue(citationsJson, new TypeReference<List<Citation>>() {});
+    }
+
+    private void recordCacheMetric(String result) {
+        Counter.builder("rag.qa.cache.requests")
+                .description("Total Q&A cache lookups by hit/miss")
+                .tag("result", result)
+                .register(meterRegistry)
+                .increment();
     }
 }

@@ -1,6 +1,8 @@
 spring:
   application:
     name: api-gateway
+  lifecycle:
+    timeout-per-shutdown-phase: 25s
   config:
     import: optional:file:.env[.properties],optional:file:../../.env[.properties]
   threads:
@@ -20,6 +22,7 @@ spring:
 
 server:
   port: 8080
+  shutdown: graceful
 
 memora:
   gateway:
@@ -31,3 +34,28 @@ memora:
     rate-limit:
       enabled: true
       requests-per-minute: ${GATEWAY_RATE_LIMIT_RPM:60}
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  health:
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    export:
+      zipkin:
+        endpoint: ${ZIPKIN_ENDPOINT:http://localhost:9411/api/v2/spans}
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name:},%X{traceId:-},%X{spanId:-}]"

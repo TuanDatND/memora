@@ -3,6 +3,7 @@ package com.tuandatswe.memora.chat.ai;
 import com.tuandatswe.memora.chat.config.ResilienceProperties;
 import com.tuandatswe.memora.chat.retrieval.RetrievedChunk;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,10 +29,12 @@ class ResilientAiGatewayTest {
     @Mock
     private LlmProvider llmProvider;
 
+    private SimpleMeterRegistry meterRegistry;
     private ResilientAiGateway gateway;
 
     @BeforeEach
     void setUp() {
+        meterRegistry = new SimpleMeterRegistry();
         ResilienceProperties props = new ResilienceProperties(
                 1L,   // llmTimeoutSeconds = 1s for fast timeout test
                 1L,   // embeddingTimeoutSeconds
@@ -41,7 +44,7 @@ class ResilientAiGatewayTest {
                 30L,  // waitDurationInOpenStateSeconds
                 1     // permittedCallsInHalfOpenState
         );
-        gateway = new ResilientAiGateway(embeddingProvider, llmProvider, props);
+        gateway = new ResilientAiGateway(embeddingProvider, llmProvider, props, meterRegistry);
     }
 
     @AfterEach
@@ -59,6 +62,8 @@ class ResilientAiGatewayTest {
         assertThat(result.fallbackUsed()).isFalse();
         assertThat(result.modelUsed()).isEqualTo("gemini-2.5-flash");
         assertThat(result.answer()).isEqualTo("Kafka uses partitions [1].");
+        assertThat(meterRegistry.timer("rag.llm.request.duration", "provider", "gemini-2.5-flash", "status", "success").count())
+                .isEqualTo(1L);
     }
 
     @Test

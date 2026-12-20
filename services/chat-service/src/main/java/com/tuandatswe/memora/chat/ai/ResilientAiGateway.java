@@ -7,6 +7,8 @@ import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.timelimiter.TimeLimiter;
 import io.github.resilience4j.timelimiter.TimeLimiterConfig;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -29,14 +31,17 @@ public class ResilientAiGateway {
     private final CircuitBreaker llmCircuitBreaker;
     private final TimeLimiter llmTimeLimiter;
     private final ExecutorService executor;
+    private final MeterRegistry meterRegistry;
 
     public ResilientAiGateway(
             QueryEmbeddingProvider embeddingProvider,
             LlmProvider llmProvider,
-            ResilienceProperties properties
+            ResilienceProperties properties,
+            MeterRegistry meterRegistry
     ) {
         this.embeddingProvider = embeddingProvider;
         this.llmProvider = llmProvider;
+        this.meterRegistry = meterRegistry;
 
         CircuitBreakerConfig cbConfig = CircuitBreakerConfig.custom()
                 .slidingWindowSize(properties.slidingWindowSize())
@@ -83,6 +88,9 @@ public class ResilientAiGateway {
             String userPrompt,
             List<RetrievedChunk> chunks
     ) {
+        Timer.Sample sample = Timer.start(meterRegistry);
+        String providerTag = llmProvider.modelName() != null ? llmProvider.modelName() : "unknown";
+        String statusTag = "success";
         try {
             String answer = executeWithResilience(
                     llmCircuitBreaker,
@@ -91,11 +99,19 @@ public class ResilientAiGateway {
             );
             return new LlmResult(answer, llmProvider.modelName(), false);
         } catch (CallNotPermittedException ex) {
+            statusTag = "circuit_open";
             log.warn("LLM circuit breaker is OPEN — returning retrieved-snippets fallback");
             return new LlmResult(buildFallbackAnswer(chunks), "fallback", true);
         } catch (Exception ex) {
+            statusTag = "fallback";
             log.warn("LLM call failed ({}) — returning retrieved-snippets fallback", ex.getMessage());
             return new LlmResult(buildFallbackAnswer(chunks), "fallback", true);
+        } finally {
+            sample.stop(Timer.builder("rag.llm.request.duration")
+                    .description("Duration of LLM answer generation calls")
+                    .tag("provider", providerTag)
+                    .tag("status", statusTag)
+                    .register(meterRegistry));
         }
     }
 

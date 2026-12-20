@@ -1,6 +1,8 @@
 spring:
   application:
     name: knowledge-api
+  lifecycle:
+    timeout-per-shutdown-phase: 25s
   threads:
     virtual:
       enabled: true
@@ -34,6 +36,7 @@ spring:
 
 server:
   port: 8081
+  shutdown: graceful
 
 memora:
   minio:
@@ -50,3 +53,28 @@ memora:
     batch-size: 50
     max-retries: 5
     send-timeout-seconds: 5
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  health:
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    export:
+      zipkin:
+        endpoint: ${ZIPKIN_ENDPOINT:http://localhost:9411/api/v2/spans}
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name:},%X{traceId:-},%X{spanId:-}]"
