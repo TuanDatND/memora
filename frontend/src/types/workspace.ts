@@ -1,12 +1,10 @@
 export interface Workspace {
   id: string;
+  ownerId: string;
   name: string;
-  description?: string;
   createdAt: string;
-  updatedAt?: string;
 }
 
 export interface CreateWorkspaceRequest {
   name: string;
-  description?: string;
 }

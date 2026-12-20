@@ -14,20 +14,22 @@ export interface DocumentItem {
   contentType: string;
   sizeBytes: number;
   status: DocumentStatus;
-  chunkCount?: number;
-  errorMessage?: string;
+  chunkCount: number;
+  embeddingModel: string | null;
+  errorMessage: string | null;
   createdAt: string;
-  updatedAt?: string;
+  updatedAt: string;
 }
 
-export interface UploadUrlRequest {
+export interface CreateUploadUrlRequest {
   fileName: string;
   contentType: string;
   sizeBytes: number;
 }
 
-export interface UploadUrlResponse {
+export interface CreateUploadUrlResponse {
   documentId: string;
+  storageKey: string;
   uploadUrl: string;
-  expiresAt?: string;
+  expiresInSeconds: number;
 }
