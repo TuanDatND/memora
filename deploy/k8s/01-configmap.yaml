@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: memora-config
+  namespace: memora
+data:
+  KNOWLEDGE_DB_HOST: "postgres-knowledge"
+  KNOWLEDGE_DB_PORT: "5432"
+  KNOWLEDGE_DB_NAME: "memora_knowledge"
+  CHAT_DB_HOST: "postgres-chat"
+  CHAT_DB_PORT: "5432"
+  CHAT_DB_NAME: "memora_chat"
+  MINIO_ENDPOINT: "http://minio:9000"
+  MINIO_BUCKET: "memora-documents"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
+  REDIS_HOST: "redis"
+  REDIS_PORT: "6379"
+  KNOWLEDGE_API_BASE_URL: "http://knowledge-api:8081"
+  CHAT_SERVICE_BASE_URL: "http://chat-service:8082"
+  MEMORA_AI_PROVIDER: "gemini"
+  GEMINI_EMBEDDING_MODEL: "gemini-embedding-001"
+  GEMINI_CHAT_MODEL: "gemini-2.5-flash"
+  GATEWAY_AUTH_ENABLED: "false"
+  GATEWAY_RATE_LIMIT_RPM: "60"
+  TRACING_SAMPLING_PROBABILITY: "0.2"
+  ZIPKIN_ENDPOINT: "http://zipkin:9411/api/v2/spans"
