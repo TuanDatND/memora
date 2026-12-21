@@ -22,4 +22,15 @@ public class GatewayConfig {
                 .requestFactory(factory)
                 .build();
     }
+
+    @Bean
+    public RestClient sseProxyRestClient(RestClient.Builder builder) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(3));
+        factory.setReadTimeout(Duration.ofSeconds(120));
+
+        return builder.clone()
+                .requestFactory(factory)
+                .build();
+    }
 }
