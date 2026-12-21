@@ -57,7 +57,7 @@ flowchart LR
 | `storage` | `MinioDownloadService` | Downloads raw file bytes and removes objects (`removeObject`) from MinIO using `storageKey` (Claim Check pattern). |
 | `parsing` | `DocumentParser`, `PageContent` | Extracts PDF text page-by-page (1-based `pageNumber`) via Apache PDFBox 3 (`Loader.loadPDF`); reads `.md`/`.txt` as UTF-8 (`pageNumber = null`). |
 | `chunking` | `TextChunker`, `TextChunk` | Normalizes whitespace and splits pages into overlapping chunks (`chunkSizeChars = 1800`, `overlapChars = 270`), preferring `\n\n`, `\n`, then space boundaries. |
-| `embedding` | `EmbeddingProvider`, `GeminiEmbeddingProvider`, `OllamaEmbeddingProvider` | Hybrid AI adapters selected via `memora.ai.provider` (`gemini` default or `ollama`). Gemini calls `batchEmbedContents` (768d); Ollama calls `/api/embed` (`nomic-embed-text`, 768d). |
+| `embedding` | `EmbeddingProvider`, `GeminiEmbeddingProvider`, `OllamaEmbeddingProvider` | Hybrid AI adapters selected via `memora.ai.embedding-provider` (`gemini` default or `ollama`, falling back to `memora.ai.provider` / `MEMORA_AI_PROVIDER`). Gemini calls `batchEmbedContents` (768d); Ollama calls `/api/embed` (`nomic-embed-text`, 768d). |
 | `indexing` | `DocumentUploadedListener`, `DocumentIndexingService`, `DocumentDeletedListener`, `DocumentDeletionService`, `DocumentChunkRepository`, `NonRetryableIndexingException` | Consumes `document.uploaded` and `document.deleted` with `@RetryableTopic` + `@DltHandler`, manages vector batch inserts and async chunk + MinIO cleanup, and publishes `document.processed`. |
 
 ### 3.3. Automated Tests
@@ -66,7 +66,7 @@ flowchart LR
 - `DocumentIndexingServiceTest`: Unit tests verifying non-retryable classification (corrupt PDF, empty text), transient error propagation for Kafka retry, `READY` event publishing, and `FAILED` error truncation.
 - `DocumentUploadedListenerTest`: Unit tests verifying `@RetryableTopic` exclusions (`.dlt` suffix, `NonRetryableIndexingException`, `JacksonException`) and `@DltHandler` failure publishing & malformed-JSON safety.
 - `DocumentDeletionServiceTest`: Unit tests verifying chunks are deleted in DB before removing the MinIO object, and blank `storageKey` handling.
-- `OllamaEmbeddingProviderTest`: Unit tests verifying Ollama `/api/embed` batch JSON mapping and `@ConditionalOnProperty(name = "memora.ai.provider", havingValue = "ollama")`.
+- `OllamaEmbeddingProviderTest`: Unit tests verifying Ollama `/api/embed` batch JSON mapping and `@ConditionalOnProperty(name = "memora.ai.embedding-provider", havingValue = "ollama")`.
 - `DocumentChunkRepositoryIntegrationTest`: Testcontainers (`pgvector/pgvector:pg16`) integration test verifying vector batch inserts and `ON CONFLICT (document_id, document_version, chunk_index) DO NOTHING` idempotency.
 
 ---
@@ -123,6 +123,6 @@ flowchart LR
 ---
 
 ## 6. Conventions & Evolution Notes
-- **Environment Configuration:** `application.yaml` imports root `.env` automatically via `spring.config.import`. Key variables (see `.env.example`): `KNOWLEDGE_DB_*`, `KAFKA_BOOTSTRAP_SERVERS`, `MINIO_*`, `MEMORA_AI_PROVIDER` (`gemini` | `ollama`), `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_EMBEDDING_MODEL`.
+- **Environment Configuration:** `application.yaml` imports root `.env` automatically via `spring.config.import`. Key variables (see `.env.example`): `KNOWLEDGE_DB_*`, `KAFKA_BOOTSTRAP_SERVERS`, `MINIO_*`, `MEMORA_EMBEDDING_PROVIDER` (`gemini` | `ollama`, legacy fallback: `MEMORA_AI_PROVIDER`), `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_EMBEDDING_MODEL`.
 - **Phase 4 Planned Upgrades:**
   - Add Micrometer custom metrics (`rag_documents_processed_total`, `rag_indexing_duration_seconds`), OpenTelemetry tracing, and Kubernetes HPA deployment.

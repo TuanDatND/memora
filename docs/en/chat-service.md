@@ -77,7 +77,7 @@ sequenceDiagram
 | `common` | `ApiExceptionHandler`, `ResourceNotFoundException` | Centralized RFC 7807 `ProblemDetail` error mapping (`404`, `400`, `502 Bad Gateway`). |
 | `retrieval` | `KnowledgeSearchClient`, `RetrievedChunk` | Synchronous HTTP client calling `knowledge-api`'s internal search endpoint. |
 | `cache` | `QaCacheService`, `CachedAnswer`, `ProcessedEventRepository`, `WorkspaceCacheInvalidationListener` | Versioned Redis Q&A cache (fail-open on Redis errors) and idempotent Kafka consumer (`chat-cache-group`) on `document.processed` (`READY`) & `document.deleted`. |
-| `ai` | `QueryEmbeddingProvider`, `LlmProvider`, `GeminiQueryEmbeddingProvider`, `GeminiLlmProvider`, `OllamaQueryEmbeddingProvider`, `OllamaLlmProvider`, `ResilientAiGateway`, `RagPromptBuilder` | Hybrid AI Port/Adapter implementations selected via `memora.ai.provider` (`gemini` | `ollama`), Resilience4j Circuit Breaker + TimeLimiter + graceful fallback gateway (Java 25 Virtual Threads), and grounded prompt builder. |
+| `ai` | `QueryEmbeddingProvider`, `LlmProvider`, `GeminiQueryEmbeddingProvider`, `GeminiLlmProvider`, `OllamaQueryEmbeddingProvider`, `OllamaLlmProvider`, `ResilientAiGateway`, `RagPromptBuilder` | Hybrid AI Port/Adapter implementations selected independently via `memora.ai.embedding-provider` and `memora.ai.chat-provider` (`gemini` | `ollama`, falling back to `memora.ai.provider` / `MEMORA_AI_PROVIDER`), Resilience4j Circuit Breaker + TimeLimiter + graceful fallback gateway (Java 25 Virtual Threads), and grounded prompt builder. |
 | `conversation` | `controller/ChatController`, `service/ChatService`, `repository/*`, `entity/Conversation`, `entity/Message`, `entity/MessageRole`, `dto/*` | Conversation & message persistence (`@ColumnTransformer(write = "?::jsonb")` for citations), idempotency lookup, cache-aside RAG orchestration (never caches fallback/empty answers). |
 
 ### 3.4. Automated Tests
@@ -133,6 +133,6 @@ sequenceDiagram
 ---
 
 ## 6. Conventions & Evolution Notes
-- **Environment Configuration:** `application.yaml` imports root `.env` automatically via `spring.config.import`. Key variables (see `.env.example`): `CHAT_DB_*`, `KNOWLEDGE_API_BASE_URL`, `MEMORA_AI_PROVIDER` (`gemini` | `ollama`), `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_CHAT_MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_EMBEDDING_MODEL`, `OLLAMA_CHAT_MODEL`.
+- **Environment Configuration:** `application.yaml` imports root `.env` automatically via `spring.config.import`. Key variables (see `.env.example`): `CHAT_DB_*`, `KNOWLEDGE_API_BASE_URL`, `MEMORA_EMBEDDING_PROVIDER` (`gemini` | `ollama`), `MEMORA_CHAT_PROVIDER` (`gemini` | `ollama`, legacy fallback: `MEMORA_AI_PROVIDER`), `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_CHAT_MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_EMBEDDING_MODEL`, `OLLAMA_CHAT_MODEL`.
 - **Phase 4 Planned Upgrades:**
   - Add Micrometer custom metrics (`rag_qa_cache_requests_total`, `rag_llm_request_duration_seconds`) and OpenTelemetry tracing.
