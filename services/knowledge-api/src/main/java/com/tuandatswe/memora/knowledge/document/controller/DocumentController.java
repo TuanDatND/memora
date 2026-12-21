@@ -3,6 +3,7 @@ package com.tuandatswe.memora.knowledge.document.controller;
 import com.tuandatswe.memora.knowledge.document.dto.CreateUploadUrlRequest;
 import com.tuandatswe.memora.knowledge.document.dto.CreateUploadUrlResponse;
 import com.tuandatswe.memora.knowledge.document.dto.DocumentResponse;
+import com.tuandatswe.memora.knowledge.document.dto.DocumentViewUrlResponse;
 import com.tuandatswe.memora.knowledge.document.service.DocumentService;
 import com.tuandatswe.memora.knowledge.workspace.controller.WorkspaceController;
 import jakarta.validation.Valid;
@@ -68,5 +69,15 @@ public class DocumentController {
     ) {
         UUID resolvedOwner = ownerId != null ? ownerId : WorkspaceController.DEFAULT_DEV_OWNER_ID;
         return documentService.listDocuments(workspaceId, resolvedOwner);
+    }
+
+    @GetMapping("/{documentId}/view-url")
+    public DocumentViewUrlResponse getViewUrl(
+            @PathVariable UUID workspaceId,
+            @PathVariable UUID documentId,
+            @RequestHeader(value = "X-Owner-Id", required = false) UUID ownerId
+    ) {
+        UUID resolvedOwner = ownerId != null ? ownerId : WorkspaceController.DEFAULT_DEV_OWNER_ID;
+        return documentService.getViewUrl(workspaceId, documentId, resolvedOwner);
     }
 }

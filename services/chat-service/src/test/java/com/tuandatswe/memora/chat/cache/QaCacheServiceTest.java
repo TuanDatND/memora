@@ -62,7 +62,7 @@ class QaCacheServiceTest {
 
         CachedAnswer cached = new CachedAnswer(
                 "Kafka uses partitions [1].",
-                List.of(new Citation(1, UUID.randomUUID(), "guide.pdf", 2, "Partitions...")),
+                List.of(new Citation(1, UUID.randomUUID(), "guide.pdf", 2, "Partitions...", "Partitions split a Kafka topic into ordered logs.")),
                 "gemini-2.5-flash"
         );
         String expectedKey = cacheService.answerKey(wsId, "3", "What are Kafka partitions?");

@@ -3,6 +3,7 @@ import type {
   CreateUploadUrlRequest,
   CreateUploadUrlResponse,
   DocumentItem,
+  DocumentViewUrlResponse,
 } from "@/types/document";
 
 function resolveContentType(file: File): string {
@@ -49,6 +50,16 @@ export function deleteDocument(
   return apiRequest<void>({
     method: "DELETE",
     url: `/api/v1/workspaces/${workspaceId}/documents/${documentId}`,
+  });
+}
+
+export function getDocumentViewUrl(
+  workspaceId: string,
+  documentId: string
+): Promise<DocumentViewUrlResponse> {
+  return apiRequest<DocumentViewUrlResponse>({
+    method: "GET",
+    url: `/api/v1/workspaces/${workspaceId}/documents/${documentId}/view-url`,
   });
 }
 

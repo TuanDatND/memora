@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertCircle, ArrowLeft, Plus } from "lucide-react";
 import { MemoraLogo } from "@/components/brand/MemoraLogo";
@@ -6,7 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import type { Workspace } from "@/types/workspace";
 import type { DocumentItem } from "@/types/document";
-import type { ChatMessage, Citation, Conversation } from "@/types/chat";
+import type {
+  AskQuestionResponse,
+  ChatMessage,
+  Citation,
+  Conversation,
+} from "@/types/chat";
 import {
   createWorkspace,
   listWorkspaces,
@@ -16,7 +21,7 @@ import {
   listDocuments,
 } from "@/features/documents/api";
 import {
-  askQuestion,
+  askQuestionStream,
   createConversation,
   listConversations,
   listMessages,
@@ -57,6 +62,8 @@ export function WorkspaceStudioPage() {
   );
 
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const skipNextMessageLoadRef = useRef(false);
+  const activeStreamCancelRef = useRef<(() => void) | null>(null);
 
   const activeWorkspace = useMemo(
     () => workspaces.find((w) => w.id === activeWorkspaceId) ?? null,
@@ -135,6 +142,12 @@ export function WorkspaceStudioPage() {
 
   // Load messages whenever active conversation changes
   useEffect(() => {
+    if (skipNextMessageLoadRef.current) {
+      skipNextMessageLoadRef.current = false;
+      return;
+    }
+    activeStreamCancelRef.current?.();
+    activeStreamCancelRef.current = null;
     if (!activeConversationId) {
       setMessages([]);
       setInspectedCitations([]);
@@ -236,11 +249,13 @@ export function WorkspaceStudioPage() {
       if (!convId) {
         const title = question.slice(0, 48);
         const created = await createConversation(activeWorkspaceId, { title });
+        skipNextMessageLoadRef.current = true;
         setConversations((prev) => [created, ...prev]);
         setActiveConversationId(created.id);
         convId = created.id;
       }
 
+      const tempAssistantId = `temp-assistant-${Date.now()}`;
       const optimisticUser: ChatMessage = {
         id: `temp-user-${Date.now()}`,
         role: "USER",
@@ -250,28 +265,153 @@ export function WorkspaceStudioPage() {
         latencyMs: null,
         createdAt: new Date().toISOString(),
       };
-      setMessages((prev) => [...prev, optimisticUser]);
-
-      const idempotencyKey = crypto.randomUUID();
-      const res = await askQuestion(convId, { question }, idempotencyKey);
-
-      const assistantMsg: ChatMessage = {
-        id: res.messageId,
+      const placeholderAssistant: ChatMessage = {
+        id: tempAssistantId,
         role: "ASSISTANT",
-        content: res.answer,
-        citations: res.citations ?? [],
-        modelUsed: res.modelUsed,
-        cacheHit: res.cacheHit,
-        latencyMs: res.latencyMs,
+        content: "",
+        citations: [],
+        modelUsed: null,
+        latencyMs: null,
         createdAt: new Date().toISOString(),
       };
+      setMessages((prev) => [...prev, optimisticUser, placeholderAssistant]);
 
-      setMessages((prev) => [...prev, assistantMsg]);
-      if (assistantMsg.citations.length > 0) {
-        setInspectedCitations(assistantMsg.citations);
-        setActiveCitationIdx(assistantMsg.citations[0].index);
+      const idempotencyKey = crypto.randomUUID();
+      let streamError: string | null = null;
+
+      // Smooth typewriter buffer: drains incoming SSE chunks via requestAnimationFrame
+      let pendingQueue = "";
+      let displayed = "";
+      let streamFinished = false;
+      let cancelled = false;
+      let donePayload: AskQuestionResponse | null = null;
+      let rafId: number | null = null;
+      let resolveDrain: (() => void) | null = null;
+      const drainComplete = new Promise<void>((resolve) => {
+        resolveDrain = resolve;
+      });
+
+      const finalize = () => {
+        if (donePayload && !cancelled) {
+          const res = donePayload;
+          const assistantMsg: ChatMessage = {
+            id: res.messageId,
+            role: "ASSISTANT",
+            content: res.answer,
+            citations: res.citations ?? [],
+            modelUsed: res.modelUsed,
+            cacheHit: res.cacheHit,
+            latencyMs: res.latencyMs,
+            createdAt: new Date().toISOString(),
+          };
+          setMessages((prev) =>
+            prev.map((m) => (m.id === tempAssistantId ? assistantMsg : m))
+          );
+          if (assistantMsg.citations.length > 0) {
+            setInspectedCitations(assistantMsg.citations);
+            setActiveCitationIdx(assistantMsg.citations[0].index);
+          }
+        }
+        resolveDrain?.();
+      };
+
+      const tick = () => {
+        rafId = null;
+        if (cancelled) {
+          resolveDrain?.();
+          return;
+        }
+        if (pendingQueue.length > 0) {
+          // Adaptive pacing: smooth ~2-3 chars/frame for short bursts, scales up if queue is long
+          const step = Math.max(
+            2,
+            Math.min(12, Math.ceil(pendingQueue.length / 30))
+          );
+          const nextSlice = pendingQueue.slice(0, step);
+          pendingQueue = pendingQueue.slice(step);
+          displayed += nextSlice;
+          const currentText = displayed;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === tempAssistantId ? { ...m, content: currentText } : m
+            )
+          );
+          rafId = window.requestAnimationFrame(tick);
+          return;
+        }
+        if (streamFinished) {
+          finalize();
+        }
+      };
+
+      const scheduleTick = () => {
+        if (rafId === null && !cancelled) {
+          rafId = window.requestAnimationFrame(tick);
+        }
+      };
+
+      activeStreamCancelRef.current = () => {
+        cancelled = true;
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        resolveDrain?.();
+      };
+
+      try {
+        await askQuestionStream(
+          convId,
+          { question },
+          {
+            onCitations: (citations) => {
+              if (cancelled) return;
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === tempAssistantId ? { ...m, citations } : m
+                )
+              );
+              if (citations.length > 0) {
+                setInspectedCitations(citations);
+                setActiveCitationIdx(citations[0].index);
+              }
+            },
+            onDelta: (chunk) => {
+              if (cancelled) return;
+              pendingQueue += chunk;
+              scheduleTick();
+            },
+            onDone: (res) => {
+              donePayload = res;
+            },
+            onError: (message) => {
+              streamError = message;
+              setBannerError(message);
+            },
+          },
+          idempotencyKey
+        );
+      } finally {
+        streamFinished = true;
+        scheduleTick();
+      }
+
+      await drainComplete;
+      activeStreamCancelRef.current = null;
+
+      if (streamError) {
+        setMessages((prev) =>
+          prev.filter(
+            (m) => !(m.id === tempAssistantId && m.content.length === 0)
+          )
+        );
       }
     } catch (err) {
+      setMessages((prev) =>
+        prev.filter(
+          (m) => !(m.id.startsWith("temp-assistant-") && m.content.length === 0)
+        )
+      );
       setBannerError(
         err instanceof Error ? err.message : "Failed to get answer from Memora."
       );
@@ -370,6 +510,7 @@ export function WorkspaceStudioPage() {
 
         <div className="hidden lg:block h-full min-h-0">
           <CitationDrawer
+            workspaceId={activeWorkspaceId}
             citations={inspectedCitations}
             activeIndex={activeCitationIdx}
             onSelectIndex={setActiveCitationIdx}

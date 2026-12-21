@@ -62,6 +62,32 @@ class OllamaProvidersTest {
     }
 
     @Test
+    void shouldStreamAnswerViaOllamaChatEndpoint() {
+        RestClient.Builder builder = RestClient.builder().baseUrl("http://localhost:11434");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+
+        String ndjson = "{\"message\":{\"role\":\"assistant\",\"content\":\"RRF \"},\"done\":false}\n"
+                + "{\"message\":{\"role\":\"assistant\",\"content\":\"combines ranks [1].\"},\"done\":false}\n"
+                + "{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true}\n";
+
+        server.expect(requestTo("http://localhost:11434/api/chat"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess(ndjson, MediaType.APPLICATION_NDJSON));
+
+        OllamaLlmProvider provider = new OllamaLlmProvider(
+                builder.build(),
+                new OllamaProperties("http://localhost:11434", "nomic-embed-text", "llama3.2")
+        );
+
+        java.util.List<String> deltas = new java.util.ArrayList<>();
+        String full = provider.streamAnswer("system prompt", "user prompt", deltas::add);
+
+        server.verify();
+        assertThat(deltas).containsExactly("RRF ", "combines ranks [1].");
+        assertThat(full).isEqualTo("RRF combines ranks [1].");
+    }
+
+    @Test
     void shouldSwitchProvidersViaMemoraAiProviderProperty() {
         ConditionalOnProperty gemini = GeminiLlmProvider.class.getAnnotation(ConditionalOnProperty.class);
         ConditionalOnProperty ollama = OllamaLlmProvider.class.getAnnotation(ConditionalOnProperty.class);

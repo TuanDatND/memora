@@ -10,6 +10,8 @@ import io.minio.http.Method;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 @Service
@@ -31,6 +33,27 @@ public class MinioStorageService {
             );
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to generate presigned upload URL", ex);
+        }
+    }
+
+    public String generatePresignedGetUrl(String storageKey, String contentType) {
+        try {
+            Map<String, String> queryParams = new HashMap<>();
+            queryParams.put("response-content-disposition", "inline");
+            if (contentType != null && !contentType.isBlank()) {
+                queryParams.put("response-content-type", contentType);
+            }
+            return minioClient.getPresignedObjectUrl(
+                    GetPresignedObjectUrlArgs.builder()
+                            .method(Method.GET)
+                            .bucket(minioProperties.bucket())
+                            .object(storageKey)
+                            .expiry(minioProperties.presignedExpiryMinutes(), TimeUnit.MINUTES)
+                            .extraQueryParams(queryParams)
+                            .build()
+            );
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to generate presigned view URL", ex);
         }
     }
 

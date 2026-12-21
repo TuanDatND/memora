@@ -103,6 +103,44 @@ class ResilientAiGatewayTest {
         assertThat(result.answer()).contains("architecture.pdf");
     }
 
+    @Test
+    void shouldStreamLlmAnswerAndEmitDeltas() {
+        when(llmProvider.modelName()).thenReturn("gemini-2.5-flash");
+        when(llmProvider.streamAnswer(anyString(), anyString(), org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(inv -> {
+                    java.util.function.Consumer<String> onDelta = inv.getArgument(2);
+                    onDelta.accept("Kafka ");
+                    onDelta.accept("streams [1].");
+                    return "Kafka streams [1].";
+                });
+
+        java.util.List<String> deltas = new java.util.ArrayList<>();
+        ResilientAiGateway.LlmResult result = gateway.streamAnswerWithFallback(
+                "sys", "user", sampleChunks(), deltas::add
+        );
+
+        assertThat(result.fallbackUsed()).isFalse();
+        assertThat(result.modelUsed()).isEqualTo("gemini-2.5-flash");
+        assertThat(result.answer()).isEqualTo("Kafka streams [1].");
+        assertThat(deltas).containsExactly("Kafka ", "streams [1].");
+    }
+
+    @Test
+    void shouldEmitFallbackDeltaWhenStreamFailsBeforeFirstToken() {
+        when(llmProvider.streamAnswer(anyString(), anyString(), org.mockito.ArgumentMatchers.any()))
+                .thenThrow(new RuntimeException("503 Service Unavailable"));
+
+        java.util.List<String> deltas = new java.util.ArrayList<>();
+        ResilientAiGateway.LlmResult result = gateway.streamAnswerWithFallback(
+                "sys", "user", sampleChunks(), deltas::add
+        );
+
+        assertThat(result.fallbackUsed()).isTrue();
+        assertThat(result.modelUsed()).isEqualTo("fallback");
+        assertThat(deltas).hasSize(1);
+        assertThat(deltas.getFirst()).contains("architecture.pdf");
+    }
+
     private List<RetrievedChunk> sampleChunks() {
         return List.of(new RetrievedChunk(
                 UUID.randomUUID(),

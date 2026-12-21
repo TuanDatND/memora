@@ -4,6 +4,7 @@ export interface Citation {
   fileName: string;
   pageNumber: number | null;
   snippet: string;
+  content?: string | null;
 }
 
 export type MessageRole = "USER" | "ASSISTANT";

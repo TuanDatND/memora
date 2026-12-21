@@ -43,7 +43,7 @@ export function ChatPanel({
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
+    endRef.current?.scrollIntoView({ behavior: sending ? "auto" : "smooth" });
   }, [messages, sending]);
 
   const handleSend = async () => {
@@ -149,20 +149,27 @@ export function ChatPanel({
           </div>
         ) : (
           <>
-            {messages.map((msg) => (
-              <MessageBubble
-                key={msg.id}
-                message={msg}
-                onSelectCitation={onSelectCitation}
-              />
-            ))}
-            {sending && (
-              <div className="flex items-center gap-2.5 rounded-2xl border border-border bg-background/60 px-4 py-3 text-xs font-mono text-muted-foreground">
-                <Loader2 className="size-3.5 animate-spin text-primary" />
-                Searching pgvector + full-text index &amp; generating cited
-                answer...
-              </div>
-            )}
+            {messages
+              .filter(
+                (msg) => !(msg.role === "ASSISTANT" && msg.content.length === 0)
+              )
+              .map((msg) => (
+                <MessageBubble
+                  key={msg.id}
+                  message={msg}
+                  onSelectCitation={onSelectCitation}
+                />
+              ))}
+            {sending &&
+              (messages.length === 0 ||
+                messages[messages.length - 1]?.role !== "ASSISTANT" ||
+                messages[messages.length - 1]?.content.length === 0) && (
+                <div className="flex items-center gap-2.5 rounded-2xl border border-border bg-background/60 px-4 py-3 text-xs font-mono text-muted-foreground">
+                  <Loader2 className="size-3.5 animate-spin text-primary" />
+                  Searching pgvector + full-text index &amp; generating cited
+                  answer...
+                </div>
+              )}
             <div ref={endRef} />
           </>
         )}

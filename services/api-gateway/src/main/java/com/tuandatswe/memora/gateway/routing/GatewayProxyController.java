@@ -1,8 +1,11 @@
 package com.tuandatswe.memora.gateway.routing;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.util.Optional;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -10,25 +13,101 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import static org.springframework.util.SerializationUtils.serialize;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 import com.tuandatswe.memora.gateway.security.PrincipalResolver;
 
 import jakarta.servlet.http.HttpServletRequest;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 @RestController
-@RequiredArgsConstructor
 public class GatewayProxyController {
 
     private final RouteResolver routeResolver;
     private final PrincipalResolver principalResolver;
     private final RestClient proxyRestClient;
+    private final RestClient sseProxyRestClient;
+
+    public GatewayProxyController(
+            RouteResolver routeResolver,
+            PrincipalResolver principalResolver,
+            @Qualifier("proxyRestClient") RestClient proxyRestClient,
+            @Qualifier("sseProxyRestClient") RestClient sseProxyRestClient
+    ) {
+        this.routeResolver = routeResolver;
+        this.principalResolver = principalResolver;
+        this.proxyRestClient = proxyRestClient;
+        this.sseProxyRestClient = sseProxyRestClient;
+    }
+
+    @PostMapping("/api/v1/conversations/{conversationId}/messages/stream")
+    public ResponseEntity<StreamingResponseBody> forwardSse(
+            HttpServletRequest request,
+            @RequestBody(required = false) byte[] body
+    ) {
+        String path = request.getRequestURI();
+        Optional<String> upstreamOpt = routeResolver.resolveUpstreamBaseUrl(path);
+        if (upstreamOpt.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+        }
+
+        String query = request.getQueryString();
+        String targetUrl = upstreamOpt.get() + path + (query != null && !query.isBlank() ? "?" + query : "");
+        String verifiedUserId = principalResolver.resolveTrustedUserId();
+
+        RestClient.RequestBodySpec spec = sseProxyRestClient.post()
+                .uri(URI.create(targetUrl))
+                .headers(headers -> {
+                    copySafeHeaders(request, headers, verifiedUserId);
+                    headers.set(HttpHeaders.ACCEPT, MediaType.TEXT_EVENT_STREAM_VALUE);
+                });
+
+        if (body != null && body.length > 0) {
+            spec.body(body);
+        }
+
+        StreamingResponseBody stream = outputStream -> {
+            try {
+                spec.exchange((req, res) -> {
+                    if (res.getStatusCode().isError()) {
+                        String msg = "Upstream returned HTTP " + res.getStatusCode().value();
+                        String errEvent = "event: error\ndata: {\"message\":\"" + msg + "\"}\n\n";
+                        outputStream.write(errEvent.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        outputStream.flush();
+                        return null;
+                    }
+                    byte[] buffer = new byte[1024];
+                    try (InputStream in = res.getBody()) {
+                        int read;
+                        while ((read = in.read(buffer)) != -1) {
+                            outputStream.write(buffer, 0, read);
+                            outputStream.flush();
+                        }
+                    } catch (IOException ex) {
+                        log.debug("SSE proxy stream closed for {}: {}", targetUrl, ex.getMessage());
+                    }
+                    return null;
+                });
+            } catch (Exception ex) {
+                log.error("Gateway SSE proxy failed for POST {}: {}", targetUrl, ex.getMessage());
+                String errEvent = "event: error\ndata: {\"message\":\"Upstream service unavailable\"}\n\n";
+                outputStream.write(errEvent.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                outputStream.flush();
+            }
+        };
+
+        return ResponseEntity.ok()
+                .contentType(MediaType.TEXT_EVENT_STREAM)
+                .header(HttpHeaders.CACHE_CONTROL, "no-cache")
+                .header("X-Accel-Buffering", "no")
+                .body(stream);
+    }
 
     @RequestMapping("/api/v1/**")
     public ResponseEntity<byte[]> forward(

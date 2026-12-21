@@ -22,6 +22,14 @@ export function setAuthTokenProvider(
   authTokenProvider = provider;
 }
 
+export function getAuthToken(): string | null | undefined {
+  return authTokenProvider?.();
+}
+
+export function getApiBaseUrl(): string {
+  return API_BASE;
+}
+
 export const apiClient = axios.create({
   baseURL: API_BASE,
   timeout: 30_000,

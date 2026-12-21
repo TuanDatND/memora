@@ -19,6 +19,8 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 @Slf4j
 @Component
@@ -30,6 +32,7 @@ public class ResilientAiGateway {
     private final TimeLimiter embeddingTimeLimiter;
     private final CircuitBreaker llmCircuitBreaker;
     private final TimeLimiter llmTimeLimiter;
+    private final TimeLimiter llmStreamTimeLimiter;
     private final ExecutorService executor;
     private final MeterRegistry meterRegistry;
 
@@ -61,6 +64,12 @@ public class ResilientAiGateway {
 
         this.llmTimeLimiter = TimeLimiter.of(TimeLimiterConfig.custom()
                 .timeoutDuration(Duration.ofSeconds(properties.llmTimeoutSeconds()))
+                .cancelRunningFuture(true)
+                .build());
+
+        long streamTimeoutSeconds = Math.max(properties.llmTimeoutSeconds() * 4, 60L);
+        this.llmStreamTimeLimiter = TimeLimiter.of(TimeLimiterConfig.custom()
+                .timeoutDuration(Duration.ofSeconds(streamTimeoutSeconds))
                 .cancelRunningFuture(true)
                 .build());
 
@@ -106,6 +115,55 @@ public class ResilientAiGateway {
             statusTag = "fallback";
             log.warn("LLM call failed ({}) — returning retrieved-snippets fallback", ex.getMessage());
             return new LlmResult(buildFallbackAnswer(chunks), "fallback", true);
+        } finally {
+            sample.stop(Timer.builder("rag.llm.request.duration")
+                    .description("Duration of LLM answer generation calls")
+                    .tag("provider", providerTag)
+                    .tag("status", statusTag)
+                    .register(meterRegistry));
+        }
+    }
+
+    public LlmResult streamAnswerWithFallback(
+            String systemPrompt,
+            String userPrompt,
+            List<RetrievedChunk> chunks,
+            Consumer<String> onDelta
+    ) {
+        Timer.Sample sample = Timer.start(meterRegistry);
+        String providerTag = llmProvider.modelName() != null ? llmProvider.modelName() : "unknown";
+        String statusTag = "success";
+        AtomicBoolean emitted = new AtomicBoolean(false);
+        StringBuffer collected = new StringBuffer();
+        try {
+            String answer = executeWithResilience(
+                    llmCircuitBreaker,
+                    llmStreamTimeLimiter,
+                    () -> llmProvider.streamAnswer(systemPrompt, userPrompt, delta -> {
+                        if (delta != null && !delta.isEmpty()) {
+                            emitted.set(true);
+                            collected.append(delta);
+                            onDelta.accept(delta);
+                        }
+                    })
+            );
+            String finalAnswer = (answer != null && !answer.isBlank()) ? answer : collected.toString().trim();
+            return new LlmResult(finalAnswer, llmProvider.modelName(), false);
+        } catch (CallNotPermittedException ex) {
+            statusTag = "circuit_open";
+            log.warn("LLM circuit breaker is OPEN — streaming retrieved-snippets fallback");
+            String fallback = buildFallbackAnswer(chunks);
+            onDelta.accept(fallback);
+            return new LlmResult(fallback, "fallback", true);
+        } catch (Exception ex) {
+            statusTag = "fallback";
+            log.warn("LLM streaming call failed ({}) — falling back", ex.getMessage());
+            if (!emitted.get()) {
+                String fallback = buildFallbackAnswer(chunks);
+                onDelta.accept(fallback);
+                return new LlmResult(fallback, "fallback", true);
+            }
+            return new LlmResult(collected.toString().trim(), "fallback", true);
         } finally {
             sample.stop(Timer.builder("rag.llm.request.duration")
                     .description("Duration of LLM answer generation calls")
