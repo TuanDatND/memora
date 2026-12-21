@@ -11,7 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 @Component
-@ConditionalOnProperty(name = "memora.ai.provider", havingValue = "ollama")
+@ConditionalOnProperty(name = "memora.ai.embedding-provider", havingValue = "ollama")
 public class OllamaEmbeddingProvider implements EmbeddingProvider {
 
     private final RestClient ollamaRestClient;

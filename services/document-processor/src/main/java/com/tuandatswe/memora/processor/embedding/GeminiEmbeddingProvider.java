@@ -11,7 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 @Component
-@ConditionalOnProperty(name = "memora.ai.provider", havingValue = "gemini", matchIfMissing = true)
+@ConditionalOnProperty(name = "memora.ai.embedding-provider", havingValue = "gemini", matchIfMissing = true)
 public class GeminiEmbeddingProvider implements EmbeddingProvider {
 
     private final RestClient geminiRestClient;

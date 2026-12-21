@@ -10,7 +10,7 @@ import org.springframework.web.client.RestClient;
 import java.util.List;
 
 @Component
-@ConditionalOnProperty(name = "memora.ai.provider", havingValue = "gemini", matchIfMissing = true)
+@ConditionalOnProperty(name = "memora.ai.embedding-provider", havingValue = "gemini", matchIfMissing = true)
 public class GeminiQueryEmbeddingProvider implements QueryEmbeddingProvider {
 
     private final RestClient geminiRestClient;

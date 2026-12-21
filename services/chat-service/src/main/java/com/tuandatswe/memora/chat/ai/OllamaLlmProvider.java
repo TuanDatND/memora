@@ -10,7 +10,7 @@ import org.springframework.web.client.RestClient;
 import java.util.List;
 
 @Component
-@ConditionalOnProperty(name = "memora.ai.provider", havingValue = "ollama")
+@ConditionalOnProperty(name = "memora.ai.chat-provider", havingValue = "ollama")
 public class OllamaLlmProvider implements LlmProvider {
 
     private final RestClient ollamaRestClient;

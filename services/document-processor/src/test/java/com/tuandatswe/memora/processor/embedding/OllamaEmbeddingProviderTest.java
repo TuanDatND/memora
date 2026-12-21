@@ -48,7 +48,7 @@ class OllamaEmbeddingProviderTest {
     void shouldBeConditionallyActivatedOnlyWhenProviderIsOllama() {
         ConditionalOnProperty annotation = OllamaEmbeddingProvider.class.getAnnotation(ConditionalOnProperty.class);
         assertThat(annotation).isNotNull();
-        assertThat(annotation.name()).containsExactly("memora.ai.provider");
+        assertThat(annotation.name()).containsExactly("memora.ai.embedding-provider");
         assertThat(annotation.havingValue()).isEqualTo("ollama");
     }
 }
