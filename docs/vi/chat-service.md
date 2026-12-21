@@ -77,7 +77,7 @@ sequenceDiagram
 | `common` | `ApiExceptionHandler`, `ResourceNotFoundException` | Chuẩn hóa lỗi HTTP theo RFC 7807 (`404`, `400`, `502 Bad Gateway`). |
 | `retrieval` | `KnowledgeSearchClient`, `RetrievedChunk` | HTTP client đồng bộ gọi endpoint search nội bộ của `knowledge-api`. |
 | `cache` | `QaCacheService`, `CachedAnswer`, `ProcessedEventRepository`, `WorkspaceCacheInvalidationListener` | Versioned Redis Q&A Cache (fail-open khi Redis lỗi) và Kafka consumer Idempotent (`chat-cache-group`) trên `document.processed` (`READY`) & `document.deleted`. |
-| `ai` | `QueryEmbeddingProvider`, `LlmProvider`, `GeminiQueryEmbeddingProvider`, `GeminiLlmProvider`, `OllamaQueryEmbeddingProvider`, `OllamaLlmProvider`, `ResilientAiGateway`, `RagPromptBuilder` | Bộ Port/Adapter Hybrid AI chọn qua `memora.ai.provider` (`gemini` | `ollama`), lớp bảo vệ Resilience4j Circuit Breaker + TimeLimiter (Virtual Threads Java 25) + Fallback trả kèm trích dẫn, và bộ ghép prompt. |
+| `ai` | `QueryEmbeddingProvider`, `LlmProvider`, `GeminiQueryEmbeddingProvider`, `GeminiLlmProvider`, `OllamaQueryEmbeddingProvider`, `OllamaLlmProvider`, `ResilientAiGateway`, `RagPromptBuilder` | Bộ Port/Adapter Hybrid AI chọn độc lập qua `memora.ai.embedding-provider` và `memora.ai.chat-provider` (`gemini` | `ollama`, fallback về `memora.ai.provider` / `MEMORA_AI_PROVIDER`), lớp bảo vệ Resilience4j Circuit Breaker + TimeLimiter (Virtual Threads Java 25) + Fallback trả kèm trích dẫn, và bộ ghép prompt. |
 | `conversation` | `controller/ChatController`, `service/ChatService`, `repository/*`, `entity/Conversation`, `entity/Message`, `entity/MessageRole`, `dto/*` | Lưu hội thoại & tin nhắn (`@ColumnTransformer(write = "?::jsonb")` cho `citations`), kiểm tra idempotency và điều phối RAG kết hợp cache-aside (không cache câu trả lời fallback/rỗng). |
 
 ### 3.4. Kiểm thử tự động
@@ -133,6 +133,6 @@ sequenceDiagram
 ---
 
 ## 6. Quy ước & Lưu ý nâng cấp
-- **Cấu hình môi trường:** `application.yaml` tự nạp file `.env` ở root qua `spring.config.import`. Xem các biến mẫu trong `.env.example`: `CHAT_DB_*`, `KNOWLEDGE_API_BASE_URL`, `MEMORA_AI_PROVIDER` (`gemini` | `ollama`), `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_CHAT_MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_EMBEDDING_MODEL`, `OLLAMA_CHAT_MODEL`.
+- **Cấu hình môi trường:** `application.yaml` tự nạp file `.env` ở root qua `spring.config.import`. Xem các biến mẫu trong `.env.example`: `CHAT_DB_*`, `KNOWLEDGE_API_BASE_URL`, `MEMORA_EMBEDDING_PROVIDER` (`gemini` | `ollama`), `MEMORA_CHAT_PROVIDER` (`gemini` | `ollama`, biến cũ vẫn fallback: `MEMORA_AI_PROVIDER`), `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_CHAT_MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_EMBEDDING_MODEL`, `OLLAMA_CHAT_MODEL`.
 - **Kế hoạch nâng cấp Phase 4:**
   - Gắn Micrometer custom metrics (`rag_qa_cache_requests_total`, `rag_llm_request_duration_seconds`) và OpenTelemetry tracing.
