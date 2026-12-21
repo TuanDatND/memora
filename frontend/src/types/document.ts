@@ -33,3 +33,11 @@ export interface CreateUploadUrlResponse {
   uploadUrl: string;
   expiresInSeconds: number;
 }
+
+export interface DocumentViewUrlResponse {
+  documentId: string;
+  fileName: string;
+  contentType: string;
+  viewUrl: string;
+  expiresInSeconds: number;
+}

@@ -373,12 +373,14 @@ public class ChatService {
         List<Citation> citations = new ArrayList<>(chunks.size());
         for (int i = 0; i < chunks.size(); i++) {
             RetrievedChunk chunk = chunks.get(i);
+            String fullContent = chunk.content() != null ? chunk.content().trim() : "";
             citations.add(new Citation(
                     i + 1,
                     chunk.documentId(),
                     chunk.fileName(),
                     chunk.pageNumber(),
-                    truncateSnippet(chunk.content())
+                    truncateSnippet(fullContent),
+                    fullContent
             ));
         }
         return citations;

@@ -510,6 +510,7 @@ export function WorkspaceStudioPage() {
 
         <div className="hidden lg:block h-full min-h-0">
           <CitationDrawer
+            workspaceId={activeWorkspaceId}
             citations={inspectedCitations}
             activeIndex={activeCitationIdx}
             onSelectIndex={setActiveCitationIdx}

@@ -31,6 +31,7 @@ public class GatewayConfig {
 
         return builder.clone()
                 .requestFactory(factory)
+                 
                 .build();
     }
 }

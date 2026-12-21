@@ -7,6 +7,7 @@ public record Citation(
         UUID documentId,
         String fileName,
         Integer pageNumber,
-        String snippet
+        String snippet,
+        String content
 ) {
 }

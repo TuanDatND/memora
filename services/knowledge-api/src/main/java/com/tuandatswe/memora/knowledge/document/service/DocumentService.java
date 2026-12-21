@@ -15,6 +15,7 @@ import com.tuandatswe.memora.knowledge.config.UploadProperties;
 import com.tuandatswe.memora.knowledge.document.dto.CreateUploadUrlRequest;
 import com.tuandatswe.memora.knowledge.document.dto.CreateUploadUrlResponse;
 import com.tuandatswe.memora.knowledge.document.dto.DocumentResponse;
+import com.tuandatswe.memora.knowledge.document.dto.DocumentViewUrlResponse;
 import com.tuandatswe.memora.knowledge.document.entity.Document;
 import com.tuandatswe.memora.knowledge.document.entity.DocumentStatus;
 import com.tuandatswe.memora.knowledge.document.messaging.DocumentEventPublisher;
@@ -111,6 +112,30 @@ public class DocumentService {
                 .stream()
                 .map(DocumentResponse::from)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public DocumentViewUrlResponse getViewUrl(UUID workspaceId, UUID documentId, UUID ownerId) {
+        workspaceService.getOwnedOrThrow(workspaceId, ownerId);
+
+        Document document = documentRepository.findByIdAndWorkspaceId(documentId, workspaceId)
+                .orElseThrow(() -> new ResourceNotFoundException("Document not found: " + documentId));
+
+        if (document.getStatus() == DocumentStatus.DELETING || document.getStatus() == DocumentStatus.DELETED) {
+            throw new ResourceNotFoundException("Document is no longer available: " + documentId);
+        }
+
+        String viewUrl = minioStorageService.generatePresignedGetUrl(
+                document.getStorageKey(),
+                document.getContentType()
+        );
+        return new DocumentViewUrlResponse(
+                document.getId(),
+                document.getFileName(),
+                document.getContentType(),
+                viewUrl,
+                minioStorageService.presignedExpirySeconds()
+        );
     }
 
     private void validateFile(CreateUploadUrlRequest request) {
