@@ -34,7 +34,7 @@ memora:
     overlap-chars: 270
 
   ai:
-    provider: ${MEMORA_AI_PROVIDER:gemini}
+    embedding-provider: ${MEMORA_EMBEDDING_PROVIDER:${MEMORA_AI_PROVIDER:gemini}}
     gemini:
       api-key: ${GEMINI_API_KEY:}
       base-url: https://generativelanguage.googleapis.com

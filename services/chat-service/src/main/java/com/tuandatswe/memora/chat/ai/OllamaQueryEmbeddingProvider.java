@@ -10,7 +10,7 @@ import org.springframework.web.client.RestClient;
 import java.util.List;
 
 @Component
-@ConditionalOnProperty(name = "memora.ai.provider", havingValue = "ollama")
+@ConditionalOnProperty(name = "memora.ai.embedding-provider", havingValue = "ollama")
 public class OllamaQueryEmbeddingProvider implements QueryEmbeddingProvider {
 
     private final RestClient ollamaRestClient;

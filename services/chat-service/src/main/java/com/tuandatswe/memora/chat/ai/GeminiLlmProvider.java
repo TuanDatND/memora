@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 @Component
-@ConditionalOnProperty(name = "memora.ai.provider", havingValue = "gemini", matchIfMissing = true)
+@ConditionalOnProperty(name = "memora.ai.chat-provider", havingValue = "gemini", matchIfMissing = true)
 public class GeminiLlmProvider implements LlmProvider {
 
     private final RestClient geminiRestClient;

@@ -52,7 +52,8 @@ memora:
     ttl-minutes: 10
 
   ai:
-    provider: ${MEMORA_AI_PROVIDER:gemini}
+    embedding-provider: ${MEMORA_EMBEDDING_PROVIDER:${MEMORA_AI_PROVIDER:gemini}}
+    chat-provider: ${MEMORA_CHAT_PROVIDER:${MEMORA_AI_PROVIDER:gemini}}
     gemini:
       api-key: ${GEMINI_API_KEY:}
       base-url: https://generativelanguage.googleapis.com
