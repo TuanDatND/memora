@@ -112,6 +112,60 @@ cd frontend && npm run build
 
 ---
 
+## Kết quả Benchmark thực tế (trên cụm Kubernetes local)
+
+Đo trực tiếp trên Docker Desktop Kubernetes (~7.5 GB RAM, chạy đồng thời 4 microservices, PostgreSQL + `pgvector`, Kafka, Redis, MinIO, NGINX Ingress, Prometheus, Grafana và Zipkin):
+
+| Chỉ số | Kết quả đo thực tế | Chi tiết kỹ thuật |
+| :--- | :--- | :--- |
+| **Async Document Indexing** | **9.44 s** (267 chunks) | PDF 1.89 MB (~260 trang) qua MinIO presigned PUT → Transactional Outbox → Kafka → PDFBox + Ollama `embeddinggemma` + `pgvector` |
+| **Hybrid Search Latency** | **~61 ms** (`60.8 ms` warm avg) | `pgvector` HNSW + PostgreSQL GIN full-text + RRF (`/internal/v1/workspaces/{id}/search`) |
+| **Redis Q&A Cache** | **1,528 ms → 9 ms (giảm 99.4%)** | Nhanh hơn ~170× khi lặp câu hỏi, hỗ trợ O(1) workspace-version invalidation |
+| **Load Test (`k6`, 25 VUs / 60s)** | **35.1 req/s · 285 ms p95 · 0% lỗi** | 2,248 requests qua NGINX Ingress → `api-gateway` → các service (`p50 = 60.0 ms`, `avg = 102.3 ms`) |
+| **Redis Rate Limiting (60 RPM)** | **60 × `200 OK` / 20 × `429`** | Chặn chính xác bằng sliding-window trên 80 request liên tiếp qua 2 replica `api-gateway` |
+
+### Ảnh Giám sát & Distributed Tracing thực tế (Grafana + Zipkin)
+
+![Memora Grafana Dashboard](docs/images/grafana-dashboard.jpg)
+
+![Memora Zipkin Distributed Trace](docs/images/zipkin-trace.png)
+
+---
+
+## Triển khai Kubernetes & Observability chuẩn Production
+
+```bash
+# 1. Build 4 Docker images
+docker build -f services/api-gateway/Dockerfile -t memora/api-gateway:local .
+docker build -f services/knowledge-api/Dockerfile -t memora/knowledge-api:local .
+docker build -f services/chat-service/Dockerfile -t memora/chat-service:local .
+docker build -f services/document-processor/Dockerfile -t memora/document-processor:local .
+
+# 2. Triển khai hệ thống cốt lõi (StatefulSets, Microservices, HPA, NGINX Ingress)
+kubectl apply -k deploy/k8s/
+
+# 3. Cài Prometheus Operator + Grafana (Helm) và đăng ký ServiceMonitor + Zipkin
+helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
+  -n monitoring --create-namespace -f deploy/k8s/monitoring-values.yaml
+kubectl apply -f deploy/k8s/50-observability.yaml
+```
+
+Tên miền Ingress local (thêm `127.0.0.1 memora.local grafana.memora.local zipkin.memora.local` vào file `hosts`):
+- **API Gateway**: `http://memora.local/api/v1`
+- **Grafana**: `http://grafana.memora.local` (`admin` / `admin`, import `deploy/observability/grafana/dashboards/memora-rag-overview.json`)
+- **Zipkin Tracing**: `http://zipkin.memora.local`
+
+---
+
+## Giới hạn hiện tại & Hướng mở rộng
+
+- **Kafka Partitioning**: Cụm local dùng 1 broker / 1 partition; lên production cần cấu hình `partitions >= HPA maxReplicas` trên cụm 3 brokers.
+- **Semantic Caching**: Redis Q&A cache hiện dùng SHA-256 trên câu hỏi đã chuẩn hóa (exact match); có thể nâng cấp sang semantic caching theo cosine similarity để tăng tỷ lệ hit cho câu hỏi đồng nghĩa.
+- **Multi-Turn Memory & Auth**: Hiện chạy single-turn RAG và tắt auth (`GATEWAY_AUTH_ENABLED=false`) cho dev; bản production bật xác thực Keycloak JWT và đưa lịch sử hội thoại vào prompt.
+- **Mở rộng Database**: Có thể thêm Read Replica + PgBouncer hoặc tách sang Vector DB chuyên dụng (Qdrant/Milvus) khi vượt hàng triệu chunks.
+
+---
+
 ## Tài liệu chi tiết
 
 Tài liệu thiết kế từng service và hướng dẫn triển khai có đủ cả tiếng Anh và tiếng Việt:

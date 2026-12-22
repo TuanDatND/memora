@@ -112,6 +112,60 @@ cd frontend && npm run build
 
 ---
 
+## Benchmarks (Measured Locally on Single-Node Kubernetes)
+
+Measured on Docker Desktop Kubernetes (~7.5 GB RAM allocated, running all 4 microservices, PostgreSQL + `pgvector`, Kafka, Redis, MinIO, NGINX Ingress, Prometheus, Grafana, and Zipkin):
+
+| Metric | Measured Result | Details |
+| :--- | :--- | :--- |
+| **Async Document Indexing** | **9.44 s** (267 chunks) | 1.89 MB (~260-page PDF) via MinIO presigned PUT → Transactional Outbox → Kafka → PDFBox + Ollama `embeddinggemma` + `pgvector` |
+| **Hybrid Search Latency** | **~61 ms** (`60.8 ms` warm avg) | `pgvector` HNSW + PostgreSQL GIN full-text + RRF (`/internal/v1/workspaces/{id}/search`) |
+| **Redis Q&A Cache** | **1,528 ms → 9 ms (-99.4%)** | ~170× faster on repeat queries with O(1) workspace-version invalidation |
+| **Load Test (`k6`, 25 VUs / 60s)** | **35.1 req/s · 285 ms p95 · 0% errors** | 2,248 requests through NGINX Ingress → `api-gateway` → downstream services (`p50 = 60.0 ms`, `avg = 102.3 ms`) |
+| **Redis Rate Limiting (60 RPM)** | **60 × `200 OK` / 20 × `429`** | Exact sliding-window enforcement across 80 rapid requests over 2 `api-gateway` replicas |
+
+### Observability Snapshots (Grafana + Zipkin)
+
+![Memora Grafana Dashboard](docs/images/grafana-dashboard.jpg)
+
+![Memora Zipkin Distributed Trace](docs/images/zipkin-trace.png)
+
+---
+
+## Kubernetes & Production-Style Observability
+
+```bash
+# 1. Build local images
+docker build -f services/api-gateway/Dockerfile -t memora/api-gateway:local .
+docker build -f services/knowledge-api/Dockerfile -t memora/knowledge-api:local .
+docker build -f services/chat-service/Dockerfile -t memora/chat-service:local .
+docker build -f services/document-processor/Dockerfile -t memora/document-processor:local .
+
+# 2. Deploy core stack (StatefulSets, Microservices, HPA, NGINX Ingress)
+kubectl apply -k deploy/k8s/
+
+# 3. Install Prometheus Operator + Grafana (Helm) and register Memora ServiceMonitor + Zipkin
+helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
+  -n monitoring --create-namespace -f deploy/k8s/monitoring-values.yaml
+kubectl apply -f deploy/k8s/50-observability.yaml
+```
+
+Local Ingress hosts (add `127.0.0.1 memora.local grafana.memora.local zipkin.memora.local` to your `hosts` file):
+- **API Gateway**: `http://memora.local/api/v1`
+- **Grafana**: `http://grafana.memora.local` (`admin` / `admin`, import `deploy/observability/grafana/dashboards/memora-rag-overview.json`)
+- **Zipkin Tracing**: `http://zipkin.memora.local`
+
+---
+
+## Known Limitations & Scale Roadmap
+
+- **Kafka Partitioning**: Local setup uses 1 broker / 1 partition; production scaling requires `partitions >= HPA maxReplicas` across a 3-broker cluster.
+- **Semantic Caching**: Current Redis Q&A cache uses normalized SHA-256 keys (exact match); upgrading to vector-similarity semantic caching will improve hit rate on paraphrased queries.
+- **Multi-Turn Memory & Auth**: Conversations currently perform single-turn RAG and run with `GATEWAY_AUTH_ENABLED=false` for local dev; production deployment enables Keycloak JWT validation and multi-turn prompt history.
+- **Database Scaling**: Single-node PostgreSQL can be scaled with Read Replicas + PgBouncer or a dedicated Vector DB (Qdrant/Milvus) beyond multi-million chunks.
+
+---
+
 ## Documentation
 
 Detailed service design and deployment guides are available in both English and Vietnamese:
