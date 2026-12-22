@@ -7,7 +7,7 @@ import io.minio.MinioClient;
 import io.minio.StatObjectArgs;
 import io.minio.StatObjectResponse;
 import io.minio.http.Method;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.HashMap;
@@ -15,15 +15,25 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 @Service
-@RequiredArgsConstructor
 public class MinioStorageService {
 
     private final MinioClient minioClient;
+    private final MinioClient presignMinioClient;
     private final MinioProperties minioProperties;
+
+    public MinioStorageService(
+            @Qualifier("minioClient") MinioClient minioClient,
+            @Qualifier("presignMinioClient") MinioClient presignMinioClient,
+            MinioProperties minioProperties
+    ) {
+        this.minioClient = minioClient;
+        this.presignMinioClient = presignMinioClient;
+        this.minioProperties = minioProperties;
+    }
 
     public String generatePresignedPutUrl(String storageKey) {
         try {
-            return minioClient.getPresignedObjectUrl(
+            return presignMinioClient.getPresignedObjectUrl(
                     GetPresignedObjectUrlArgs.builder()
                             .method(Method.PUT)
                             .bucket(minioProperties.bucket())
@@ -43,7 +53,7 @@ public class MinioStorageService {
             if (contentType != null && !contentType.isBlank()) {
                 queryParams.put("response-content-type", contentType);
             }
-            return minioClient.getPresignedObjectUrl(
+            return presignMinioClient.getPresignedObjectUrl(
                     GetPresignedObjectUrlArgs.builder()
                             .method(Method.GET)
                             .bucket(minioProperties.bucket())

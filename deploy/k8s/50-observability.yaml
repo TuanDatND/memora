@@ -1,0 +1,79 @@
+# Production-style Observability integration for Memora on Kubernetes:
+# 1. ServiceMonitor: tells Prometheus Operator (kube-prometheus-stack) to auto-discover
+#    and scrape /actuator/prometheus across all 4 microservices (including scaled pods).
+# 2. Zipkin: receives OpenTelemetry traces at http://zipkin:9411/api/v2/spans inside cluster.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: memora-microservices
+  namespace: memora
+  labels:
+    app.kubernetes.io/part-of: memora
+spec:
+  selector:
+    matchLabels:
+      monitoring: memora
+  endpoints:
+    - port: http
+      path: /actuator/prometheus
+      interval: 10s
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: zipkin
+  namespace: memora
+spec:
+  selector:
+    app: zipkin
+  ports:
+    - name: http
+      port: 9411
+      targetPort: 9411
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zipkin
+  namespace: memora
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: zipkin
+  template:
+    metadata:
+      labels:
+        app: zipkin
+    spec:
+      containers:
+        - name: zipkin
+          image: openzipkin/zipkin:3.4
+          ports:
+            - containerPort: 9411
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: zipkin-ingress
+  namespace: memora
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: zipkin.memora.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: zipkin
+                port:
+                  number: 9411

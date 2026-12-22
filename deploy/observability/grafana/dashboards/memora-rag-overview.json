@@ -2,14 +2,65 @@
   "uid": "memora-rag-overview",
   "title": "Memora RAG Platform Overview",
   "schemaVersion": 39,
-  "version": 1,
-  "refresh": "10s",
+  "version": 2,
+  "refresh": "5s",
   "panels": [
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "HTTP Request Rate (RPS) by Service",
+      "gridPos": { "x": 0, "y": 0, "w": 8, "h": 7 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (job) (rate(http_server_requests_seconds_count{job=~\"api-gateway|knowledge-api|chat-service|document-processor\", uri!~\"/actuator.*\"}[1m]))",
+          "legendFormat": "{{job}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "HTTP Requests by Status Code",
+      "gridPos": { "x": 8, "y": 0, "w": 8, "h": 7 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (job, status) (rate(http_server_requests_seconds_count{job=~\"api-gateway|knowledge-api|chat-service|document-processor\", uri!~\"/actuator.*\"}[1m]))",
+          "legendFormat": "{{job}} [{{status}}]"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "HTTP Average Latency by Service (ms)",
+      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 7 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        }
+      },
+      "targets": [
+        {
+          "expr": "1000 * sum by (job) (rate(http_server_requests_seconds_sum{job=~\"api-gateway|knowledge-api|chat-service|document-processor\", uri!~\"/actuator.*\"}[1m])) / clamp_min(sum by (job) (rate(http_server_requests_seconds_count{job=~\"api-gateway|knowledge-api|chat-service|document-processor\", uri!~\"/actuator.*\"}[1m])), 0.0001)",
+          "legendFormat": "{{job}}"
+        }
+      ]
+    },
     {
       "id": 1,
       "type": "stat",
       "title": "Documents Processed (READY vs FAILED)",
-      "gridPos": { "x": 0, "y": 0, "w": 8, "h": 6 },
+      "gridPos": { "x": 0, "y": 7, "w": 8, "h": 6 },
       "targets": [
         { "expr": "sum by (status) (rag_documents_processed_total)", "legendFormat": "{{status}}" }
       ]
@@ -18,7 +69,7 @@
       "id": 2,
       "type": "stat",
       "title": "Q&A Cache Hit Ratio (%)",
-      "gridPos": { "x": 8, "y": 0, "w": 8, "h": 6 },
+      "gridPos": { "x": 8, "y": 7, "w": 8, "h": 6 },
       "targets": [
         {
           "expr": "100 * sum(rag_qa_cache_requests_total{result=\"hit\"}) / clamp_min(sum(rag_qa_cache_requests_total), 1)",
@@ -30,7 +81,7 @@
       "id": 3,
       "type": "timeseries",
       "title": "Hybrid Search Retrieval Latency (avg s)",
-      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 6 },
+      "gridPos": { "x": 16, "y": 7, "w": 8, "h": 6 },
       "targets": [
         {
           "expr": "rate(rag_retrieval_duration_seconds_sum[1m]) / clamp_min(rate(rag_retrieval_duration_seconds_count[1m]), 1)",
@@ -42,7 +93,7 @@
       "id": 4,
       "type": "timeseries",
       "title": "LLM Request Latency by Provider & Status (avg s)",
-      "gridPos": { "x": 0, "y": 6, "w": 12, "h": 7 },
+      "gridPos": { "x": 0, "y": 13, "w": 12, "h": 7 },
       "targets": [
         {
           "expr": "sum by (provider, status) (rate(rag_llm_request_duration_seconds_sum[1m])) / clamp_min(sum by (provider, status) (rate(rag_llm_request_duration_seconds_count[1m])), 1)",
@@ -54,7 +105,7 @@
       "id": 5,
       "type": "timeseries",
       "title": "Document Indexing Duration (avg s)",
-      "gridPos": { "x": 12, "y": 6, "w": 12, "h": 7 },
+      "gridPos": { "x": 12, "y": 13, "w": 12, "h": 7 },
       "targets": [
         {
           "expr": "rate(rag_indexing_duration_seconds_sum[5m]) / clamp_min(rate(rag_indexing_duration_seconds_count[5m]), 1)",

@@ -16,4 +16,13 @@ public class MinioConfig {
                 .credentials(properties.accessKey(), properties.secretKey())
                 .build();
     }
+
+    @Bean
+    public MinioClient presignMinioClient(MinioProperties properties) {
+        return MinioClient.builder()
+                .endpoint(properties.resolvedPublicEndpoint())
+                .region("us-east-1")
+                .credentials(properties.accessKey(), properties.secretKey())
+                .build();
+    }
 }

@@ -1,0 +1,18 @@
+# Helm values for kube-prometheus-stack (Prometheus Operator + Grafana)
+grafana:
+  adminPassword: admin
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    hosts:
+      - grafana.memora.local
+
+prometheus:
+  prometheusSpec:
+    # Auto-discover ServiceMonitors across all namespaces (including 'memora')
+    serviceMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorNamespaceSelector: {}
+
+# Disabled on Docker Desktop WSL2 (incompatible host /proc mount)
+nodeExporter:
+  enabled: false
